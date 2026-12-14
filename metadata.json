@@ -1,0 +1,8 @@
+{
+  "name": "Chess Arbiter",
+  "description": "Sistema web de coleta, transmissão e conferência de resultados de torneios presenciais de xadrez para árbitros.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

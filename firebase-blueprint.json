@@ -1,0 +1,219 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account and RBAC role profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["ADMINISTRADOR", "ARBITRO_PRINCIPAL", "ARBITRO_AUXILIAR"] },
+        "arbiterId": { "type": "string", "maxLength": 128 },
+        "fideId": { "type": "string", "maxLength": 20 },
+        "title": { "type": "string", "maxLength": 16 },
+        "federation": { "type": "string", "maxLength": 10 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "Arbiter": {
+      "title": "Arbiter",
+      "description": "Chess arbiter directory entry managed by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["ADMINISTRADOR", "ARBITRO_PRINCIPAL", "ARBITRO_AUXILIAR"] },
+        "title": { "type": "string", "maxLength": 16 },
+        "fideId": { "type": "string", "maxLength": 20 },
+        "federation": { "type": "string", "maxLength": 10 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "active": { "type": "boolean" },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "email", "role", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Chess tournament registered for result collection and verification.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "chessResultsUrl": { "type": "string", "maxLength": 500 },
+        "location": { "type": "string", "maxLength": 160 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "chiefArbiterId": { "type": "string", "maxLength": 128 },
+        "chiefArbiterUid": { "type": "string", "maxLength": 128 },
+        "chiefArbiterName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["PLANEJADO", "EM_ANDAMENTO", "PAUSADO", "FINALIZADO"] },
+        "roundsCount": { "type": "integer" },
+        "playersCount": { "type": "integer" },
+        "organizer": { "type": "string", "maxLength": 160 },
+        "timeControl": { "type": "string", "maxLength": 120 },
+        "importSource": { "type": "string", "enum": ["CHESS_RESULTS", "EXCEL", "MANUAL"] },
+        "lastSyncAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "status", "roundsCount", "playersCount", "importSource", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Player": {
+      "title": "Player",
+      "description": "Player imported into a tournament from Chess-Results or Excel.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "startNumber": { "type": "integer" },
+        "title": { "type": "string", "maxLength": 16 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fideId": { "type": "string", "maxLength": 24 },
+        "federation": { "type": "string", "maxLength": 10 },
+        "rating": { "type": "integer" },
+        "nationalRating": { "type": "integer" },
+        "category": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tournamentId", "startNumber", "name", "rating", "nationalRating", "createdAt", "updatedAt"]
+    },
+    "Round": {
+      "title": "Round",
+      "description": "Tournament round metadata and finalization state.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roundNumber": { "type": "integer" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "chessResultsUrl": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["ABERTA", "EM_ANDAMENTO", "FINALIZADA"] },
+        "boardsCount": { "type": "integer" },
+        "syncedAt": { "type": "string", "format": "date-time" },
+        "finalizedBy": { "type": "string", "maxLength": 128 },
+        "finalizedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tournamentId", "roundNumber", "label", "status", "boardsCount", "createdAt", "updatedAt"]
+    },
+    "Match": {
+      "title": "Match",
+      "description": "Board pairing with separated official Chess-Results result and arbiter operational result.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tournamentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roundNumber": { "type": "integer" },
+        "boardNumber": { "type": "integer" },
+        "whitePlayerId": { "type": "string", "maxLength": 128 },
+        "whitePlayerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "whiteTitle": { "type": "string", "maxLength": 16 },
+        "whiteFideId": { "type": "string", "maxLength": 24 },
+        "whiteRating": { "type": "integer" },
+        "blackPlayerId": { "type": "string", "maxLength": 128 },
+        "blackPlayerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "blackTitle": { "type": "string", "maxLength": 16 },
+        "blackFideId": { "type": "string", "maxLength": 24 },
+        "blackRating": { "type": "integer" },
+        "chessResultsResult": { "type": "string", "maxLength": 32 },
+        "submittedResult": { "type": "string", "maxLength": 32 },
+        "submittedBy": { "type": "string", "maxLength": 128 },
+        "submittedByName": { "type": "string", "maxLength": 120 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["PENDENTE", "AGUARDANDO_CONFERENCIA", "APROVADO", "REJEITADO"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 120 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "assignedArbiterId": { "type": "string", "maxLength": 128 },
+        "assignedArbiterUid": { "type": "string", "maxLength": 128 },
+        "assignedArbiterName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tournamentId", "roundNumber", "boardNumber", "whitePlayerName", "blackPlayerName", "status", "createdAt", "updatedAt"]
+    },
+    "ResultHistory": {
+      "title": "ResultHistory",
+      "description": "Immutable audit log for every match result submission, approval, rejection, or correction.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roundNumber": { "type": "integer" },
+        "boardNumber": { "type": "integer" },
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "previousResult": { "type": "string", "maxLength": 32 },
+        "newResult": { "type": "string", "maxLength": 32 },
+        "previousStatus": { "type": "string", "maxLength": 32 },
+        "newStatus": { "type": "string", "maxLength": 32 },
+        "changedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "changedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "changedByRole": { "type": "string", "enum": ["ADMINISTRADOR", "ARBITRO_PRINCIPAL", "ARBITRO_AUXILIAR"] },
+        "reason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tournamentId", "roundNumber", "boardNumber", "matchId", "previousResult", "newResult", "previousStatus", "newStatus", "changedBy", "changedByName", "changedByRole", "createdAt"]
+    },
+    "SyncLog": {
+      "title": "SyncLog",
+      "description": "Immutable synchronization audit log for Chess-Results and Excel imports.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceType": { "type": "string", "enum": ["CHESS_RESULTS", "EXCEL"] },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["SUCCESS", "ERROR"] },
+        "playersImported": { "type": "integer" },
+        "roundsDetected": { "type": "integer" },
+        "message": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tournamentId", "sourceType", "status", "playersImported", "roundsDetected", "message", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and RBAC role assignment."
+    },
+    "/arbiters/{arbiterId}": {
+      "schema": { "$ref": "#/entities/Arbiter" },
+      "description": "Official referee registry managed by administrators."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Registered chess tournaments."
+    },
+    "/tournaments/{tournamentId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/Player" },
+      "description": "Players imported for a specific tournament."
+    },
+    "/tournaments/{tournamentId}/rounds/{roundId}": {
+      "schema": { "$ref": "#/entities/Round" },
+      "description": "Tournament rounds synced from Chess-Results or Excel."
+    },
+    "/tournaments/{tournamentId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/Match" },
+      "description": "Board pairings and real-time operational results for a tournament."
+    },
+    "/tournaments/{tournamentId}/result_history/{historyId}": {
+      "schema": { "$ref": "#/entities/ResultHistory" },
+      "description": "Immutable result audit history for a tournament."
+    },
+    "/sync_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SyncLog" },
+      "description": "Immutable Chess-Results and Excel import logs."
+    }
+  }
+}

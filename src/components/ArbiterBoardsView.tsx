@@ -1,0 +1,766 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  collection,
+  doc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  CircleDashed,
+  Clock,
+  Lock,
+  Search,
+  Send,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { db } from '../lib/firebase';
+import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
+import {
+  MATCH_STATUS_LABELS,
+  PRIMARY_RESULT_OPTIONS,
+  SPECIAL_RESULT_OPTIONS,
+  type MatchRecord,
+  type MatchStatus,
+  type TournamentRecord,
+} from '../types/chessArbiter';
+import { ChessPawnIcon } from './ChessEmblem';
+
+export function isNonPlayableMatch(match: MatchRecord): boolean {
+  const white = (match.whitePlayerName || '').trim().toLowerCase();
+  const black = (match.blackPlayerName || '').trim().toLowerCase();
+  const cr = (match.chessResultsResult || '').trim().toLowerCase();
+  const sub = (match.submittedResult || '').trim().toLowerCase();
+
+  return (
+    white === 'bye' ||
+    black === 'bye' ||
+    white.includes('not paired') ||
+    black.includes('not paired') ||
+    cr === 'bye' ||
+    cr.includes('not paired') ||
+    sub === 'bye'
+  );
+}
+
+export type PlayerOutcome = 'VITORIA' | 'DERROTA' | 'EMPATE';
+
+export function getPlayerOutcomes(result?: string | null): {
+  white: PlayerOutcome | null;
+  black: PlayerOutcome | null;
+} {
+  const raw = (result || '').trim().toLowerCase();
+  if (
+    !raw ||
+    raw === 'bye' ||
+    raw === 'não iniciada' ||
+    raw === 'nao iniciada' ||
+    raw.includes('not paired')
+  ) {
+    return { white: null, black: null };
+  }
+
+  if (
+    raw.includes('duplo wo') ||
+    raw === '0 - 0' ||
+    raw === '0-0' ||
+    raw === '- - -' ||
+    raw === '---'
+  ) {
+    return { white: 'DERROTA', black: 'DERROTA' };
+  }
+
+  if (
+    raw.includes('½') ||
+    raw.includes('1/2') ||
+    raw.includes('0.5') ||
+    raw.includes('0,5')
+  ) {
+    return { white: 'EMPATE', black: 'EMPATE' };
+  }
+
+  if (
+    raw.includes('1 - 0') ||
+    raw.includes('1-0') ||
+    raw.includes('1:0') ||
+    raw.startsWith('+')
+  ) {
+    return { white: 'VITORIA', black: 'DERROTA' };
+  }
+
+  if (
+    raw.includes('0 - 1') ||
+    raw.includes('0-1') ||
+    raw.includes('0:1') ||
+    raw.endsWith('+')
+  ) {
+    return { white: 'DERROTA', black: 'VITORIA' };
+  }
+
+  return { white: null, black: null };
+}
+
+export function PlayerOutcomeTag({ outcome }: { outcome: PlayerOutcome }) {
+  const styles: Record<PlayerOutcome, string> = {
+    VITORIA: 'bg-green-600 border-green-600 text-white',
+    DERROTA: 'bg-red-600 border-red-600 text-white',
+    EMPATE: 'bg-orange-600 border-orange-600 text-white',
+  };
+
+  const labels: Record<PlayerOutcome, string> = {
+    VITORIA: 'Vitória',
+    DERROTA: 'Derrota',
+    EMPATE: 'Empate',
+  };
+
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 text-[11px] font-semibold leading-tight rounded border ${styles[outcome]}`}
+    >
+      {labels[outcome]}
+    </span>
+  );
+}
+
+function MatchStatusIcon({ status }: { status: MatchStatus }) {
+  const label = MATCH_STATUS_LABELS[status];
+
+  if (status === 'APROVADO') {
+    return (
+      <span
+        title={label}
+        aria-label={label}
+        className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900"
+      >
+        <CheckCircle2 className="w-4 h-4" />
+      </span>
+    );
+  }
+  if (status === 'AGUARDANDO_CONFERENCIA') {
+    return (
+      <span
+        title={label}
+        aria-label={label}
+        className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-900"
+      >
+        <Clock className="w-4 h-4" />
+      </span>
+    );
+  }
+  if (status === 'REJEITADO') {
+    return (
+      <span
+        title={label}
+        aria-label={label}
+        className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-900"
+      >
+        <AlertTriangle className="w-4 h-4" />
+      </span>
+    );
+  }
+  return (
+    <span
+      title={label}
+      aria-label={label}
+      className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+    >
+      <CircleDashed className="w-4 h-4" />
+    </span>
+  );
+}
+
+export function ArbiterBoardsView() {
+  const { user, profile, authReady } = useAuth();
+  const isAuxiliary = profile?.role === 'ARBITRO_AUXILIAR';
+
+  const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
+  const [selectedTournamentId, setSelectedTournamentId] = useState('');
+  const [selectedRound, setSelectedRound] = useState(1);
+
+  const [matches, setMatches] = useState<MatchRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDENTE' | 'ENVIADO' | 'REJEITADO'>('ALL');
+  const [playerSearch, setPlayerSearch] = useState('');
+
+  // Pending tap confirmation state: { matchId, result }
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    matchId: string;
+    result: string;
+  } | null>(null);
+  const [submittingMatchId, setSubmittingMatchId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const selectedTournament = useMemo(
+    () => tournaments.find((t) => t.id === selectedTournamentId) || null,
+    [tournaments, selectedTournamentId],
+  );
+
+  useEffect(() => {
+    if (!authReady || !user) return;
+    let cancelled = false;
+    getDocs(query(collection(db, 'tournaments'), orderBy('createdAt', 'desc'), limit(100)))
+      .then((snap) => {
+        if (cancelled) return;
+        const list = snap.docs.map((d) => ({
+          ...(d.data() as Omit<TournamentRecord, 'id'>),
+          id: d.id,
+        }));
+        setTournaments(list);
+        if (list.length > 0 && !selectedTournamentId) {
+          const activeOne = list.find((t) => t.status === 'EM_ANDAMENTO') || list[0];
+          setSelectedTournamentId(activeOne.id);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setFeedback({
+            type: 'error',
+            text: formatReadableError(err, 'Erro ao carregar torneios.'),
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user]);
+
+  // Real-time listener strictly scoped by role
+  useEffect(() => {
+    if (!authReady || !user || !profile || !selectedTournamentId) {
+      setMatches([]);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    const path = `tournaments/${selectedTournamentId}/matches`;
+    const q = isAuxiliary
+      ? query(
+          collection(db, 'tournaments', selectedTournamentId, 'matches'),
+          where('assignedArbiterUid', '==', user.uid),
+          limit(300),
+        )
+      : query(
+          collection(db, 'tournaments', selectedTournamentId, 'matches'),
+          where('roundNumber', '==', selectedRound),
+          limit(300),
+        );
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({
+            ...(d.data() as Omit<MatchRecord, 'id'>),
+            id: d.id,
+          }))
+          .filter((m) => m.roundNumber === selectedRound)
+          .sort((a, b) => a.boardNumber - b.boardNumber);
+        setMatches(list);
+        setLoading(false);
+      },
+      (err) => {
+        setLoading(false);
+        try {
+          handleFirestoreError(err, OperationType.LIST, path);
+        } catch (wrapped) {
+          setFeedback({
+            type: 'error',
+            text: formatReadableError(wrapped, 'Erro ao carregar suas mesas.'),
+          });
+        }
+      },
+    );
+
+    return unsubscribe;
+  }, [authReady, user, profile, isAuxiliary, selectedTournamentId, selectedRound]);
+
+  const roundOptions = useMemo(() => {
+    const count = Math.max(selectedTournament?.roundsCount || 6, 1);
+    return Array.from({ length: count }, (_, i) => i + 1);
+  }, [selectedTournament?.roundsCount]);
+
+  // BYE and Not Paired matches do not count toward pending or approval totals
+  const metrics = useMemo(() => {
+    const countable = matches.filter((m) => !isNonPlayableMatch(m));
+    const total = countable.length;
+    const pending = countable.filter((m) => m.status === 'PENDENTE').length;
+    const waiting = countable.filter((m) => m.status === 'AGUARDANDO_CONFERENCIA').length;
+    const approved = countable.filter((m) => m.status === 'APROVADO').length;
+    const rejected = countable.filter((m) => m.status === 'REJEITADO').length;
+    return { total, pending, waiting, approved, rejected };
+  }, [matches]);
+
+  const visibleMatches = useMemo(() => {
+    const q = playerSearch.trim().toLowerCase();
+    return matches.filter((m) => {
+      const nonPlayable = isNonPlayableMatch(m);
+      if (statusFilter === 'PENDENTE' && (nonPlayable || m.status !== 'PENDENTE')) return false;
+      if (
+        statusFilter === 'ENVIADO' &&
+        (nonPlayable || (m.status !== 'AGUARDANDO_CONFERENCIA' && m.status !== 'APROVADO'))
+      ) {
+        return false;
+      }
+      if (statusFilter === 'REJEITADO' && (nonPlayable || m.status !== 'REJEITADO')) return false;
+
+      if (!q) return true;
+      return (
+        (m.whitePlayerName || '').toLowerCase().includes(q) ||
+        (m.blackPlayerName || '').toLowerCase().includes(q) ||
+        String(m.boardNumber).includes(q)
+      );
+    });
+  }, [matches, statusFilter, playerSearch]);
+
+  const handleConfirmSend = async (match: MatchRecord, result: string) => {
+    if (!user || !profile || !selectedTournamentId) return;
+
+    if (isAuxiliary && match.status === 'APROVADO') {
+      setFeedback({
+        type: 'error',
+        text: 'Este resultado já foi aprovado pelo Árbitro Principal e não pode mais ser alterado por você.',
+      });
+      setPendingConfirm(null);
+      return;
+    }
+
+    setSubmittingMatchId(match.id);
+    setFeedback(null);
+
+    try {
+      const batch = writeBatch(db);
+      const matchRef = doc(db, 'tournaments', selectedTournamentId, 'matches', match.id);
+      const historyRef = doc(
+        collection(db, 'tournaments', selectedTournamentId, 'result_history'),
+      );
+
+      batch.update(matchRef, {
+        submittedResult: result,
+        submittedBy: user.uid,
+        submittedByName: profile.displayName.slice(0, 120),
+        submittedAt: serverTimestamp(),
+        status: 'AGUARDANDO_CONFERENCIA',
+        rejectionReason: '',
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(historyRef, {
+        tournamentId: selectedTournamentId,
+        roundNumber: match.roundNumber,
+        boardNumber: match.boardNumber,
+        matchId: match.id,
+        previousResult: match.submittedResult || '—',
+        newResult: result,
+        previousStatus: match.status,
+        newStatus: 'AGUARDANDO_CONFERENCIA',
+        changedBy: user.uid,
+        changedByName: profile.displayName.slice(0, 120),
+        changedByRole: profile.role,
+        reason:
+          match.status === 'REJEITADO'
+            ? 'Correção enviada após solicitação do árbitro principal'
+            : 'Resultado informado pelo árbitro de salão',
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+
+      setPendingConfirm(null);
+      setFeedback({
+        type: 'success',
+        text: `Mesa ${String(match.boardNumber).padStart(2, '0')}: resultado ${result} enviado para conferência.`,
+      });
+    } catch (err) {
+      try {
+        handleFirestoreError(
+          err,
+          OperationType.UPDATE,
+          `tournaments/${selectedTournamentId}/matches/${match.id}`,
+        );
+      } catch (wrapped) {
+        setFeedback({
+          type: 'error',
+          text: formatReadableError(wrapped, 'Não foi possível enviar o resultado desta mesa.'),
+        });
+      }
+    } finally {
+      setSubmittingMatchId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-5 max-w-3xl mx-auto">
+      {/* Compact Header & Tournament/Round Selector */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h1 className="font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
+              {isAuxiliary ? 'Minhas Mesas' : 'Lançamento Rápido de Resultados'}
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Toque no resultado da partida e confirme para enviar em tempo real à mesa principal.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div className="sm:col-span-8">
+            <select
+              value={selectedTournamentId}
+              onChange={(e) => setSelectedTournamentId(e.target.value)}
+              className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+            >
+              {tournaments.length === 0 && <option value="">Nenhum torneio disponível</option>}
+              {tournaments.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="sm:col-span-4">
+            <select
+              value={selectedRound}
+              onChange={(e) => setSelectedRound(Number(e.target.value))}
+              className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+            >
+              {roundOptions.map((r) => (
+                <option key={r} value={r}>
+                  Rodada {r}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Counters Strip (Excludes BYE & Not Paired) */}
+        <div className="grid grid-cols-4 border-t border-slate-200 dark:border-slate-800 pt-3 text-center">
+          <div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Jogáveis</p>
+            <p className="font-mono text-lg font-semibold tabular-nums">{metrics.total}</p>
+          </div>
+          <div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Pendentes</p>
+            <p className="font-mono text-lg font-semibold tabular-nums text-slate-700 dark:text-slate-300">
+              {metrics.pending}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Enviados</p>
+            <p className="font-mono text-lg font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+              {metrics.waiting}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Aprovados</p>
+            <p className="font-mono text-lg font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+              {metrics.approved}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {feedback && (
+        <div
+          className={`flex items-start justify-between gap-3 p-3.5 rounded-lg border text-sm ${
+            feedback.type === 'success'
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200'
+              : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label="Fechar aviso"
+            className="opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Search Player & Status Filter Bar */}
+      <div className="space-y-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={playerSearch}
+            onChange={(e) => setPlayerSearch(e.target.value)}
+            placeholder="Buscar pelo nome do jogador ou número da mesa..."
+            className="w-full min-h-[44px] pl-10 pr-4 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200"
+          />
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg overflow-x-auto">
+            {(
+              [
+                { id: 'ALL', label: `Todas (${matches.length})` },
+                { id: 'PENDENTE', label: `Pendentes (${metrics.pending})` },
+                { id: 'ENVIADO', label: `Enviadas (${metrics.waiting + metrics.approved})` },
+                { id: 'REJEITADO', label: `Rejeitadas (${metrics.rejected})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                className={`flex-1 min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                  statusFilter === tab.id
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Compact Icon Legend */}
+          <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 px-1">
+            <span className="inline-flex items-center gap-1" title="Pendente">
+              <CircleDashed className="w-3.5 h-3.5" /> Pendente
+            </span>
+            <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400" title="Aguardando conferência">
+              <Clock className="w-3.5 h-3.5" /> Aguardando
+            </span>
+            <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400" title="Aprovado">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Aprovado
+            </span>
+            <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400" title="Rejeitado">
+              <AlertTriangle className="w-3.5 h-3.5" /> Rejeitado
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Match Cards */}
+      {loading ? (
+        <div className="space-y-4">
+          {[1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className="h-44 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl animate-pulse"
+            />
+          ))}
+        </div>
+      ) : visibleMatches.length === 0 ? (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-2">
+          <p className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+            {matches.length === 0
+              ? isAuxiliary
+                ? `Nenhuma mesa atribuída a você na Rodada ${selectedRound}`
+                : `Nenhuma mesa sincronizada na Rodada ${selectedRound}`
+              : 'Nenhuma mesa encontrada com o filtro ou busca atual'}
+          </p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            {matches.length === 0 && isAuxiliary
+              ? 'Aguarde o administrador distribuir as mesas da rodada para o seu usuário.'
+              : 'Tente outro nome de jogador ou limpe os filtros.'}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {visibleMatches.map((match) => {
+            const nonPlayable = isNonPlayableMatch(match);
+            const isApprovedLocked = isAuxiliary && match.status === 'APROVADO';
+            const selectedOption =
+              pendingConfirm?.matchId === match.id ? pendingConfirm.result : null;
+            const isSubmitting = submittingMatchId === match.id;
+            const effectiveResult =
+              selectedOption || match.submittedResult || (!nonPlayable ? match.chessResultsResult : '');
+            const outcomes = nonPlayable
+              ? { white: null, black: null }
+              : getPlayerOutcomes(effectiveResult);
+
+            return (
+              <div
+                key={match.id}
+                className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 ${
+                  nonPlayable ? 'opacity-75' : ''
+                }`}
+              >
+                {/* Card Header: Mesa + Status Icon */}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono text-sm font-bold tracking-wide text-slate-900 dark:text-slate-100 tabular-nums">
+                      MESA {String(match.boardNumber).padStart(2, '0')}
+                    </span>
+                    {nonPlayable && (
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        · Automática (não entra na contagem)
+                      </span>
+                    )}
+                  </div>
+
+                  {!nonPlayable && <MatchStatusIcon status={match.status} />}
+                </div>
+
+                {/* Players with White / Black Pawn Icons & Outcome Tags */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-2.5 border-y border-slate-100 dark:border-slate-800">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <ChessPawnIcon pieceColor="white" className="w-5 h-5 shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex flex-col items-start gap-1">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate max-w-full">
+                        {match.whiteTitle ? (
+                          <span className="font-mono text-xs text-slate-500 mr-1">
+                            {match.whiteTitle}
+                          </span>
+                        ) : null}
+                        {match.whitePlayerName}
+                      </p>
+                      {outcomes.white && <PlayerOutcomeTag outcome={outcomes.white} />}
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <ChessPawnIcon pieceColor="black" className="w-5 h-5 shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex flex-col items-start gap-1">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate max-w-full">
+                        {match.blackTitle ? (
+                          <span className="font-mono text-xs text-slate-500 mr-1">
+                            {match.blackTitle}
+                          </span>
+                        ) : null}
+                        {match.blackPlayerName}
+                      </p>
+                      {outcomes.black && <PlayerOutcomeTag outcome={outcomes.black} />}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Rejection Banner */}
+                {match.status === 'REJEITADO' && (
+                  <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 space-y-1">
+                    <p className="font-semibold">Correção solicitada pelo Árbitro Principal:</p>
+                    <p>{match.rejectionReason || 'Verifique o resultado na mesa e reenvie.'}</p>
+                  </div>
+                )}
+
+                {/* Approved Lock Indicator */}
+                {isApprovedLocked && (
+                  <div className="flex items-center justify-end text-xs">
+                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                      <Lock className="w-3.5 h-3.5" />
+                      Conferido e travado
+                    </span>
+                  </div>
+                )}
+
+                {/* Large One-Hand Touch Result Buttons (only for playable matches) */}
+                {!nonPlayable && !isApprovedLocked && (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-3 gap-2.5">
+                      {PRIMARY_RESULT_OPTIONS.map((resOpt) => {
+                        const isChosen =
+                          selectedOption === resOpt ||
+                          (!selectedOption && match.submittedResult === resOpt);
+                        return (
+                          <button
+                            key={resOpt}
+                            type="button"
+                            disabled={isSubmitting}
+                            onClick={() =>
+                              setPendingConfirm({ matchId: match.id, result: resOpt })
+                            }
+                            className={`min-h-[52px] rounded-lg font-mono text-base font-bold transition-colors cursor-pointer ${
+                              isChosen
+                                ? 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            {resOpt}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {SPECIAL_RESULT_OPTIONS.map((opt) => {
+                        const isChosen =
+                          selectedOption === opt.value ||
+                          (!selectedOption && match.submittedResult === opt.value);
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            disabled={isSubmitting}
+                            title={opt.value}
+                            onClick={() =>
+                              setPendingConfirm({ matchId: match.id, result: opt.value })
+                            }
+                            className={`min-h-[32px] px-1.5 py-1 rounded-md text-[11px] font-mono font-medium border transition-colors cursor-pointer truncate ${
+                              isChosen
+                                ? 'bg-[#0F1E36] text-white border-[#0F1E36] dark:bg-slate-100 dark:text-slate-900'
+                                : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline 1-Tap Confirmation Bar */}
+                {selectedOption && (
+                  <div className="p-3.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <span className="text-sm text-slate-800 dark:text-slate-100">
+                      Confirmar resultado{' '}
+                      <strong className="font-mono text-base">{selectedOption}</strong> para a Mesa{' '}
+                      <strong className="font-mono">
+                        {String(match.boardNumber).padStart(2, '0')}
+                      </strong>
+                      ?
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => setPendingConfirm(null)}
+                        className="min-h-[44px] px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => void handleConfirmSend(match, selectedOption)}
+                        className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-60 cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {isSubmitting ? 'Enviando...' : 'Confirmar envio'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

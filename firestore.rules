@@ -1,0 +1,507 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'machadoapoena@gmail.com';
+    }
+
+    function isStoredAdmin() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMINISTRADOR'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || isStoredAdmin();
+    }
+
+    function isChiefArbiterUser() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ARBITRO_PRINCIPAL'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true;
+    }
+
+    function isActiveUser() {
+      return isBootstrappedAdmin() || (
+        isVerified()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+      );
+    }
+
+    // Validation Blueprints
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'arbiterId', 'fideId', 'title', 'federation', 'phone', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['ADMINISTRADOR', 'ARBITRO_PRINCIPAL', 'ARBITRO_AUXILIAR']
+        && (!('arbiterId' in data) || (data.arbiterId is string && data.arbiterId.size() <= 128))
+        && (!('fideId' in data) || (data.fideId is string && data.fideId.size() <= 20))
+        && (!('title' in data) || (data.title is string && data.title.size() <= 16))
+        && (!('federation' in data) || (data.federation is string && data.federation.size() <= 10))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArbiter(data) {
+      return data.keys().hasAll(['fullName', 'email', 'role', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'fullName', 'email', 'role', 'title', 'fideId', 'federation', 'phone', 'notes', 'active', 'linkedUid', 'createdBy', 'createdAt', 'updatedAt'])
+        && (!('id' in data) || isValidId(data.id))
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['ADMINISTRADOR', 'ARBITRO_PRINCIPAL', 'ARBITRO_AUXILIAR']
+        && (!('title' in data) || (data.title is string && data.title.size() <= 16))
+        && (!('fideId' in data) || (data.fideId is string && data.fideId.size() <= 20))
+        && (!('federation' in data) || (data.federation is string && data.federation.size() <= 10))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && data.active is bool
+        && (!('linkedUid' in data) || (data.linkedUid is string && data.linkedUid.size() <= 128))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTournament(data) {
+      return data.keys().hasAll(['name', 'status', 'roundsCount', 'playersCount', 'importSource', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'chessResultsUrl', 'location', 'startDate', 'endDate', 'chiefArbiterId', 'chiefArbiterUid', 'chiefArbiterName', 'status', 'roundsCount', 'playersCount', 'organizer', 'timeControl', 'importSource', 'lastSyncAt', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 200
+        && (!('chessResultsUrl' in data) || (data.chessResultsUrl is string && data.chessResultsUrl.size() <= 500))
+        && (!('location' in data) || (data.location is string && data.location.size() <= 160))
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 20))
+        && (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 20))
+        && (!('chiefArbiterId' in data) || (data.chiefArbiterId is string && data.chiefArbiterId.size() <= 128))
+        && (!('chiefArbiterUid' in data) || (data.chiefArbiterUid is string && data.chiefArbiterUid.size() <= 128))
+        && (!('chiefArbiterName' in data) || (data.chiefArbiterName is string && data.chiefArbiterName.size() <= 120))
+        && data.status in ['PLANEJADO', 'EM_ANDAMENTO', 'PAUSADO', 'FINALIZADO']
+        && data.roundsCount is int && data.roundsCount >= 0 && data.roundsCount <= 50
+        && data.playersCount is int && data.playersCount >= 0 && data.playersCount <= 5000
+        && (!('organizer' in data) || (data.organizer is string && data.organizer.size() <= 160))
+        && (!('timeControl' in data) || (data.timeControl is string && data.timeControl.size() <= 120))
+        && data.importSource in ['CHESS_RESULTS', 'EXCEL', 'MANUAL']
+        && (!('lastSyncAt' in data) || data.lastSyncAt is timestamp)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlayer(data, tournamentId) {
+      return data.keys().hasAll(['tournamentId', 'startNumber', 'name', 'rating', 'nationalRating', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tournamentId', 'startNumber', 'title', 'name', 'fideId', 'federation', 'rating', 'nationalRating', 'category', 'createdAt', 'updatedAt'])
+        && data.tournamentId == tournamentId
+        && data.startNumber is int && data.startNumber >= 1 && data.startNumber <= 5000
+        && (!('title' in data) || (data.title is string && data.title.size() <= 16))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && (!('fideId' in data) || (data.fideId is string && data.fideId.size() <= 24))
+        && (!('federation' in data) || (data.federation is string && data.federation.size() <= 10))
+        && data.rating is int && data.rating >= 0 && data.rating <= 4000
+        && data.nationalRating is int && data.nationalRating >= 0 && data.nationalRating <= 4000
+        && (!('category' in data) || (data.category is string && data.category.size() <= 32))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRound(data, tournamentId) {
+      return data.keys().hasAll(['tournamentId', 'roundNumber', 'label', 'status', 'boardsCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tournamentId', 'roundNumber', 'label', 'chessResultsUrl', 'status', 'boardsCount', 'syncedAt', 'finalizedBy', 'finalizedAt', 'createdAt', 'updatedAt'])
+        && data.tournamentId == tournamentId
+        && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 50
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 64
+        && (!('chessResultsUrl' in data) || (data.chessResultsUrl is string && data.chessResultsUrl.size() <= 500))
+        && data.status in ['ABERTA', 'EM_ANDAMENTO', 'FINALIZADA']
+        && data.boardsCount is int && data.boardsCount >= 0 && data.boardsCount <= 2500
+        && (!('syncedAt' in data) || data.syncedAt is timestamp)
+        && (!('finalizedBy' in data) || (data.finalizedBy is string && data.finalizedBy.size() <= 128))
+        && (!('finalizedAt' in data) || data.finalizedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMatch(data, tournamentId) {
+      return data.keys().hasAll(['id', 'tournamentId', 'roundNumber', 'boardNumber', 'whitePlayerName', 'blackPlayerName', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'tournamentId', 'roundNumber', 'boardNumber',
+          'whitePlayerId', 'whitePlayerName', 'whiteTitle', 'whiteFideId', 'whiteRating',
+          'blackPlayerId', 'blackPlayerName', 'blackTitle', 'blackFideId', 'blackRating',
+          'chessResultsResult', 'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
+          'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason',
+          'assignedArbiterId', 'assignedArbiterUid', 'assignedArbiterName',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.tournamentId == tournamentId
+        && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 50
+        && data.boardNumber is int && data.boardNumber >= 1 && data.boardNumber <= 2500
+        && (!('whitePlayerId' in data) || (data.whitePlayerId is string && data.whitePlayerId.size() <= 128))
+        && data.whitePlayerName is string && data.whitePlayerName.size() >= 1 && data.whitePlayerName.size() <= 160
+        && (!('whiteTitle' in data) || (data.whiteTitle is string && data.whiteTitle.size() <= 16))
+        && (!('whiteFideId' in data) || (data.whiteFideId is string && data.whiteFideId.size() <= 24))
+        && (!('whiteRating' in data) || (data.whiteRating is int && data.whiteRating >= 0 && data.whiteRating <= 4000))
+        && (!('blackPlayerId' in data) || (data.blackPlayerId is string && data.blackPlayerId.size() <= 128))
+        && data.blackPlayerName is string && data.blackPlayerName.size() >= 1 && data.blackPlayerName.size() <= 160
+        && (!('blackTitle' in data) || (data.blackTitle is string && data.blackTitle.size() <= 16))
+        && (!('blackFideId' in data) || (data.blackFideId is string && data.blackFideId.size() <= 24))
+        && (!('blackRating' in data) || (data.blackRating is int && data.blackRating >= 0 && data.blackRating <= 4000))
+        && (!('chessResultsResult' in data) || (data.chessResultsResult is string && data.chessResultsResult.size() <= 32))
+        && (!('submittedResult' in data) || (data.submittedResult is string && data.submittedResult.size() <= 32))
+        && (!('submittedBy' in data) || (data.submittedBy is string && data.submittedBy.size() <= 128))
+        && (!('submittedByName' in data) || (data.submittedByName is string && data.submittedByName.size() <= 120))
+        && (!('submittedAt' in data) || data.submittedAt is timestamp)
+        && data.status in ['PENDENTE', 'AGUARDANDO_CONFERENCIA', 'APROVADO', 'REJEITADO']
+        && (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 128))
+        && (!('approvedByName' in data) || (data.approvedByName is string && data.approvedByName.size() <= 120))
+        && (!('approvedAt' in data) || data.approvedAt is timestamp)
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
+        && (!('assignedArbiterId' in data) || (data.assignedArbiterId is string && data.assignedArbiterId.size() <= 128))
+        && (!('assignedArbiterUid' in data) || (data.assignedArbiterUid is string && data.assignedArbiterUid.size() <= 128))
+        && (!('assignedArbiterName' in data) || (data.assignedArbiterName is string && data.assignedArbiterName.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResultHistory(data, tournamentId) {
+      return data.keys().hasAll(['tournamentId', 'roundNumber', 'boardNumber', 'matchId', 'previousResult', 'newResult', 'previousStatus', 'newStatus', 'changedBy', 'changedByName', 'changedByRole', 'createdAt'])
+        && data.keys().hasOnly(['tournamentId', 'roundNumber', 'boardNumber', 'matchId', 'previousResult', 'newResult', 'previousStatus', 'newStatus', 'changedBy', 'changedByName', 'changedByRole', 'reason', 'createdAt'])
+        && data.tournamentId == tournamentId
+        && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 50
+        && data.boardNumber is int && data.boardNumber >= 1 && data.boardNumber <= 2500
+        && isValidId(data.matchId)
+        && data.previousResult is string && data.previousResult.size() <= 32
+        && data.newResult is string && data.newResult.size() <= 32
+        && data.previousStatus is string && data.previousStatus.size() <= 32
+        && data.newStatus is string && data.newStatus.size() <= 32
+        && isValidId(data.changedBy)
+        && data.changedByName is string && data.changedByName.size() >= 1 && data.changedByName.size() <= 120
+        && data.changedByRole in ['ADMINISTRADOR', 'ARBITRO_PRINCIPAL', 'ARBITRO_AUXILIAR']
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 300))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSyncLog(data) {
+      return data.keys().hasAll(['tournamentId', 'sourceType', 'status', 'playersImported', 'roundsDetected', 'message', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['tournamentId', 'sourceType', 'sourceUrl', 'status', 'playersImported', 'roundsDetected', 'message', 'createdBy', 'createdAt'])
+        && isValidId(data.tournamentId)
+        && data.sourceType in ['CHESS_RESULTS', 'EXCEL']
+        && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 500))
+        && data.status in ['SUCCESS', 'ERROR']
+        && data.playersImported is int && data.playersImported >= 0 && data.playersImported <= 5000
+        && data.roundsDetected is int && data.roundsDetected >= 0 && data.roundsDetected <= 50
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 500
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    // Collection: users
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (isAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            userId == request.auth.uid
+            && incoming().email == request.auth.token.email
+            && incoming().role == 'ARBITRO_AUXILIAR'
+            && incoming().active == false
+          )
+          || (
+            userId == request.auth.uid
+            && incoming().email == request.auth.token.email
+            && 'arbiterId' in incoming()
+            && isValidId(incoming().arbiterId)
+            && exists(/databases/$(database)/documents/arbiters/$(incoming().arbiterId))
+            && get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data.role == incoming().role
+            && get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data.active == incoming().active
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'arbiterId', 'fideId', 'title', 'federation', 'phone', 'active', 'updatedAt']))
+          || (userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Collection: arbiters
+    match /arbiters/{arbiterId} {
+      allow get: if isVerified() && isValidId(arbiterId) && (isAdmin() || resource.data.email == request.auth.token.email);
+      allow list: if isVerified() && (isAdmin() || resource.data.email == request.auth.token.email);
+
+      allow create: if isAdmin()
+        && isValidId(arbiterId)
+        && isValidArbiter(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(arbiterId)
+        && isValidArbiter(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'role', 'title', 'fideId', 'federation', 'phone', 'notes', 'active', 'linkedUid', 'updatedAt']))
+          || (
+            existing().email == request.auth.token.email
+            && incoming().linkedUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(arbiterId);
+    }
+
+    // Collection: tournaments
+    match /tournaments/{tournamentId} {
+      allow get: if isActiveUser() && isValidId(tournamentId);
+      allow list: if isActiveUser();
+
+      allow create: if isAdmin()
+        && isValidId(tournamentId)
+        && isValidTournament(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(tournamentId)
+        && isValidTournament(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'chessResultsUrl', 'location', 'startDate', 'endDate',
+          'chiefArbiterId', 'chiefArbiterUid', 'chiefArbiterName', 'status',
+          'roundsCount', 'playersCount', 'organizer', 'timeControl',
+          'importSource', 'lastSyncAt', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(tournamentId);
+
+      // Subcollection: players
+      match /players/{playerId} {
+        allow get: if isActiveUser()
+          && isValidId(tournamentId)
+          && isValidId(playerId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow list: if isActiveUser()
+          && isValidId(tournamentId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow create: if isAdmin()
+          && isValidId(tournamentId)
+          && isValidId(playerId)
+          && isValidPlayer(incoming(), tournamentId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isAdmin()
+          && isValidId(tournamentId)
+          && isValidId(playerId)
+          && isValidPlayer(incoming(), tournamentId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'startNumber', 'title', 'name', 'fideId', 'federation',
+            'rating', 'nationalRating', 'category', 'updatedAt'
+          ]);
+
+        allow delete: if isAdmin() && isValidId(tournamentId) && isValidId(playerId);
+      }
+
+      // Subcollection: rounds
+      match /rounds/{roundId} {
+        allow get: if isActiveUser()
+          && isValidId(tournamentId)
+          && isValidId(roundId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow list: if isActiveUser()
+          && isValidId(tournamentId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow create: if (isAdmin() || isChiefArbiterUser())
+          && isValidId(tournamentId)
+          && isValidId(roundId)
+          && isValidRound(incoming(), tournamentId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if (isAdmin() || isChiefArbiterUser())
+          && isValidId(tournamentId)
+          && isValidId(roundId)
+          && isValidRound(incoming(), tournamentId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && incoming().tournamentId == existing().tournamentId
+          && incoming().roundNumber == existing().roundNumber
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'chessResultsUrl', 'status', 'boardsCount', 'syncedAt',
+            'finalizedBy', 'finalizedAt', 'updatedAt'
+          ]);
+
+        allow delete: if isAdmin() && isValidId(tournamentId) && isValidId(roundId);
+      }
+
+      // Subcollection: matches
+      match /matches/{matchId} {
+        allow get: if isActiveUser()
+          && isValidId(tournamentId)
+          && isValidId(matchId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && (isAdmin() || isChiefArbiterUser() || resource.data.assignedArbiterUid == request.auth.uid);
+
+        allow list: if isActiveUser()
+          && isValidId(tournamentId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && (isAdmin() || isChiefArbiterUser() || resource.data.assignedArbiterUid == request.auth.uid);
+
+        allow create: if (isAdmin() || isChiefArbiterUser())
+          && isValidId(tournamentId)
+          && isValidId(matchId)
+          && isValidMatch(incoming(), tournamentId)
+          && incoming().id == matchId
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isActiveUser()
+          && isValidId(tournamentId)
+          && isValidId(matchId)
+          && isValidMatch(incoming(), tournamentId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && incoming().id == existing().id
+          && incoming().tournamentId == existing().tournamentId
+          && incoming().roundNumber == existing().roundNumber
+          && incoming().boardNumber == existing().boardNumber
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Tier 1: Admin or Chief Arbiter can sync pairings, assign arbiters, enter/correct results, approve, or reject
+            (
+              (isAdmin() || isChiefArbiterUser())
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'whitePlayerId', 'whitePlayerName', 'whiteTitle', 'whiteFideId', 'whiteRating',
+                'blackPlayerId', 'blackPlayerName', 'blackTitle', 'blackFideId', 'blackRating',
+                'chessResultsResult', 'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
+                'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason',
+                'assignedArbiterId', 'assignedArbiterUid', 'assignedArbiterName', 'updatedAt'
+              ])
+            )
+            ||
+            // Tier 2: Auxiliary Arbiter assigned to this board can submit or correct non-approved results
+            (
+              existing().assignedArbiterUid == request.auth.uid
+              && existing().status != 'APROVADO'
+              && incoming().status == 'AGUARDANDO_CONFERENCIA'
+              && incoming().submittedBy == request.auth.uid
+              && incoming().submittedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
+                'status', 'rejectionReason', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(tournamentId) && isValidId(matchId);
+      }
+
+      // Subcollection: result_history (Immutable Audit Log)
+      match /result_history/{historyId} {
+        allow get: if (isAdmin() || isChiefArbiterUser())
+          && isValidId(tournamentId)
+          && isValidId(historyId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow list: if (isAdmin() || isChiefArbiterUser())
+          && isValidId(tournamentId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow create: if isActiveUser()
+          && isValidId(tournamentId)
+          && isValidId(historyId)
+          && isValidResultHistory(incoming(), tournamentId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && incoming().changedBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            isAdmin()
+            || isChiefArbiterUser()
+            || get(/databases/$(database)/documents/tournaments/$(tournamentId)/matches/$(incoming().matchId)).data.assignedArbiterUid == request.auth.uid
+          );
+
+        allow update: if false;
+        allow delete: if (isAdmin() || isChiefArbiterUser())
+          && isValidId(tournamentId)
+          && isValidId(historyId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+      }
+    }
+
+    // Collection: sync_logs (Immutable Audit Trail)
+    match /sync_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidSyncLog(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

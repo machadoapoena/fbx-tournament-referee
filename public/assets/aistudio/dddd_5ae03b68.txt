@@ -1,0 +1,699 @@
+PROJETO: CHESS ARBITER
+
+Sistema Web de Coleta e Conferência de Resultados de Torneios de Xadrez
+
+Atue como um engenheiro de software sênior, arquiteto full-stack e especialista em UX/UI.
+
+Desenvolva uma aplicação web completa, funcional e profissional chamada Chess Arbiter, destinada a auxiliar árbitros na coleta, transmissão e conferência de resultados de partidas de xadrez durante torneios presenciais.
+
+A aplicação será desenvolvida utilizando Google AI Studio Build e posteriormente publicada na Vercel.
+
+Não quero apenas um protótipo visual ou telas estáticas. Quero uma aplicação funcional, com autenticação, banco de dados, regras de acesso, sincronização de dados e atualização em tempo real.
+
+Priorize simplicidade, desempenho, segurança e facilidade de utilização durante torneios.
+
+1. OBJETIVO DO SISTEMA
+
+Atualmente, durante torneios de xadrez, os árbitros de salão precisam transmitir os resultados das partidas ao árbitro principal.
+
+Esse processo frequentemente gera erros:
+
+Resultados informados incorretamente.
+
+Troca de resultados entre mesas.
+
+Identificação incorreta dos jogadores.
+
+Demora na comunicação.
+
+Dificuldade de acompanhar quais mesas já finalizaram.
+
+O Chess Arbiter será uma ferramenta intermediária para resolver esse problema.
+
+O sistema permitirá importar os dados de um torneio do Chess-Results, distribuir mesas entre árbitros, registrar resultados pelo celular e permitir que o árbitro principal confira e aprove os resultados antes do lançamento no programa oficial.
+
+IMPORTANTE: O Chess Arbiter não substituirá o Chess-Results nem o Swiss-Manager.
+
+2. TECNOLOGIAS
+
+Utilize:
+
+Next.js com App Router.
+
+React.
+
+TypeScript.
+
+Tailwind CSS.
+
+shadcn/ui para componentes visuais.
+
+Lucide React para ícones.
+
+Firebase Authentication.
+
+Firebase Firestore.
+
+Firebase Storage somente se realmente necessário.
+
+SheetJS (xlsx) para importação de Excel.
+
+Vercel para hospedagem.
+
+Utilize as rotas de backend do Next.js para operações que não devem ser executadas diretamente no navegador.
+
+A aplicação deve ser compatível com a Vercel.
+
+Não utilizar servidores tradicionais.
+
+Priorizar serviços gratuitos.
+
+Não implementar funcionalidades pagas ou dependências desnecessárias.
+
+3. IDENTIDADE VISUAL
+
+Criar uma interface moderna, profissional e minimalista.
+
+O público principal são árbitros de xadrez que utilizarão o sistema durante competições.
+
+A interface deverá ser:
+
+Responsiva.
+
+Mobile first.
+
+Rápida.
+
+Intuitiva.
+
+Fácil de utilizar com apenas uma mão.
+
+Adequada para celulares, tablets e computadores.
+
+Identidade visual:
+
+Fundo predominantemente claro.
+
+Tons de azul-marinho e grafite.
+
+Verde para resultados aprovados.
+
+Amarelo para resultados aguardando conferência.
+
+Vermelho para problemas.
+
+Cinza para situações pendentes.
+
+Criar uma identidade visual própria para o Chess Arbiter.
+
+Não exagerar em efeitos, gradientes ou animações.
+
+Utilizar componentes consistentes em toda a aplicação.
+
+Criar também uma versão de tema escuro, se isso não prejudicar a simplicidade.
+
+4. AUTENTICAÇÃO E PERFIS
+
+Implementar autenticação com Firebase Authentication.
+
+Utilizar login por e-mail e senha.
+
+Existirão três perfis:
+
+ADMINISTRADOR
+
+Cadastrar usuários.
+
+Cadastrar árbitros.
+
+Cadastrar torneios.
+
+Editar torneios.
+
+Importar dados do Chess-Results.
+
+Distribuir mesas entre árbitros.
+
+Consultar todas as partidas.
+
+Consultar histórico.
+
+ÁRBITRO PRINCIPAL
+
+Visualizar todas as mesas.
+
+Acompanhar resultados em tempo real.
+
+Aprovar resultados.
+
+Rejeitar resultados.
+
+Solicitar correções.
+
+Corrigir resultados.
+
+Finalizar rodadas.
+
+Consultar histórico.
+
+ÁRBITRO AUXILIAR
+
+Visualizar as mesas que lhe foram atribuídas.
+
+Informar resultados.
+
+Corrigir resultados ainda não aprovados.
+
+Visualizar o status dos resultados enviados.
+
+As permissões devem ser verificadas também no backend e nas regras do Firestore.
+
+Não confiar exclusivamente nas permissões implementadas na interface.
+
+O cadastro de novos usuários deverá ser controlado pelo administrador.
+
+5. CADASTRO DE TORNEIOS
+
+Criar uma tela para cadastrar torneios.
+
+Campos:
+
+Nome do torneio.
+
+Link do Chess-Results.
+
+Local.
+
+Data inicial.
+
+Data final.
+
+Árbitro principal.
+
+Status.
+
+O campo mais importante será o link do Chess-Results.
+
+O administrador deverá conseguir cadastrar um torneio informando o link e clicando em:
+
+IMPORTAR TORNEIO
+
+O sistema tentará buscar automaticamente:
+
+Nome.
+
+Local.
+
+Datas.
+
+Quantidade de jogadores.
+
+Número de rodadas.
+
+Lista de jogadores.
+
+FIDE ID.
+
+Federação.
+
+Rating, quando disponível.
+
+O Excel será uma alternativa para quando a importação automática não funcionar.
+
+6. INTEGRAÇÃO COM CHESS-RESULTS
+
+Esta funcionalidade é prioritária.
+
+Utilizar como torneio de teste:
+
+https://s1.chess-results.com/tnr1538416.aspx?lan=1
+
+Exemplo de página de emparceiramento:
+
+https://s1.chess-results.com/tnr1538416.aspx?art=2&lan=1&rd=6
+
+O sistema deverá conseguir identificar os links das rodadas e consultar os emparceiramentos.
+
+Extrair:
+
+Número da rodada.
+
+Número da mesa.
+
+Nome do jogador de brancas.
+
+FIDE ID das brancas.
+
+Nome do jogador de negras.
+
+FIDE ID das negras.
+
+Resultado publicado, quando existir.
+
+IMPORTANTE:
+
+Não inventar API do Chess-Results.
+
+Não presumir que existe uma API pública de leitura.
+
+Implementar a integração utilizando as páginas públicas do Chess-Results, desde que permitido pelas regras de utilização do serviço.
+
+Realizar as consultas por meio do backend do Next.js, evitando problemas de CORS.
+
+Se necessário, avaliar uma camada intermediária com Cloudflare Workers.
+
+Implementar:
+
+Tratamento de erros HTTP.
+
+Timeout.
+
+Validação do domínio permitido.
+
+Cache quando apropriado.
+
+Tratamento de HTML.
+
+Normalização de nomes.
+
+Validação dos IDs dos jogadores.
+
+Logs de sincronização.
+
+Não permitir que a aplicação consulte domínios arbitrários fornecidos pelo usuário.
+
+Não considerar a integração concluída sem testar a extração real.
+
+Caso a página não possa ser consultada automaticamente, apresentar uma mensagem clara e oferecer a importação Excel como alternativa.
+
+Não utilizar dados fictícios como se fossem reais.
+
+7. SINCRONIZAÇÃO DE RODADAS
+
+Após cadastrar o torneio, o administrador terá um botão:
+
+SINCRONIZAR CHESS-RESULTS
+
+Ao clicar:
+
+Consultar o torneio.
+
+Identificar as rodadas disponíveis.
+
+Mostrar as rodadas encontradas.
+
+Permitir selecionar uma rodada.
+
+Buscar os emparceiramentos.
+
+Apresentar uma prévia dos dados.
+
+Confirmar a importação.
+
+Atualizar o Firestore.
+
+Exemplo:
+
+Rodada 1
+Rodada 2
+Rodada 3
+Rodada 4
+Rodada 5
+Rodada 6
+
+O administrador poderá sincronizar uma rodada novamente sempre que necessário.
+
+REGRAS IMPORTANTES:
+
+Não duplicar partidas.
+
+Não apagar resultados informados pelos árbitros.
+
+Não sobrescrever resultados aprovados.
+
+Não alterar resultados submetidos sem registrar histórico.
+
+Identificar partidas utilizando torneio, rodada e IDs dos jogadores, além da mesa.
+
+Detectar alterações nos emparceiramentos.
+
+Mostrar resumo do que foi inserido, atualizado ou ignorado.
+
+A sincronização deve ser idempotente.
+
+8. DISTRIBUIÇÃO DE MESAS
+
+Criar uma tela de distribuição de mesas.
+
+O administrador poderá selecionar um torneio e uma rodada e distribuir as mesas entre os árbitros.
+
+Exemplo:
+
+Árbitro A:
+Mesas 1 a 10.
+
+Árbitro B:
+Mesas 11 a 20.
+
+Árbitro C:
+Mesas 21 a 30.
+
+Permitir:
+
+Seleção individual de mesas.
+
+Distribuição por intervalo.
+
+Alteração da distribuição.
+
+Transferência de mesas entre árbitros.
+
+O árbitro auxiliar deverá visualizar somente as mesas atribuídas a ele.
+
+9. TELA DO ÁRBITRO AUXILIAR
+
+Essa é uma das telas mais importantes.
+
+Deve ser extremamente simples e otimizada para smartphones.
+
+Ao entrar, o árbitro visualizará:
+
+Nome do torneio.
+
+Rodada atual.
+
+Suas mesas.
+
+Quantidade de resultados pendentes.
+
+Quantidade de resultados enviados.
+
+Cada partida será apresentada em um cartão.
+
+Exemplo:
+
+MESA 01
+
+Brancas:
+João Silva
+
+Negras:
+Pedro Santos
+
+Resultado:
+
+[ 1 - 0 ] [ ½ - ½ ] [ 0 - 1 ]
+
+Adicionar opções especiais:
+
+BYE.
+
+WO.
+
+Duplo WO.
+
+Partida não iniciada.
+
+Os botões de resultado devem ser grandes e fáceis de tocar.
+
+Após selecionar:
+
+Mostrar o resultado escolhido.
+
+Pedir confirmação antes do envio.
+
+Enviar imediatamente ao Firestore.
+
+Mostrar confirmação de envio.
+
+O árbitro deve conseguir informar um resultado em poucos segundos.
+
+Não exigir digitação manual.
+
+Após o envio, o cartão deverá indicar:
+
+ENVIADO — AGUARDANDO CONFERÊNCIA.
+
+Se o resultado for rejeitado, mostrar o motivo da rejeição e permitir correção.
+
+10. PAINEL DO ÁRBITRO PRINCIPAL
+
+Criar um dashboard para acompanhamento em tempo real.
+
+Exibir indicadores:
+
+Total de mesas.
+
+Resultados pendentes.
+
+Resultados enviados.
+
+Resultados aprovados.
+
+Resultados rejeitados.
+
+Criar uma tabela com:
+
+Mesa.
+
+Jogador de brancas.
+
+Jogador de negras.
+
+Resultado.
+
+Árbitro responsável.
+
+Data e horário.
+
+Status.
+
+Ações.
+
+Status:
+
+PENDENTE.
+
+ENVIADO.
+
+AGUARDANDO CONFERÊNCIA.
+
+APROVADO.
+
+REJEITADO.
+
+O árbitro principal poderá:
+
+Aprovar individualmente.
+
+Rejeitar individualmente.
+
+Solicitar correção.
+
+Corrigir o resultado.
+
+Aprovar vários resultados selecionados.
+
+Filtrar por mesa.
+
+Filtrar por árbitro.
+
+Filtrar por status.
+
+Pesquisar jogadores.
+
+A interface deverá atualizar automaticamente utilizando listeners do Firestore.
+
+Criar uma visão resumida com o percentual de conclusão da rodada.
+
+11. HISTÓRICO E AUDITORIA
+
+Criar histórico de alterações.
+
+Registrar:
+
+Torneio.
+
+Rodada.
+
+Mesa.
+
+Resultado anterior.
+
+Resultado novo.
+
+Usuário responsável.
+
+Data e horário.
+
+Motivo da alteração.
+
+Resultados aprovados não podem ser alterados pelo árbitro auxiliar.
+
+Toda correção após aprovação deverá ser realizada pelo árbitro principal e registrada.
+
+12. ESTRUTURA DO FIRESTORE
+
+Criar as seguintes coleções:
+
+users
+tournaments
+players
+rounds
+matches
+result_history
+
+Estrutura sugerida para matches:
+
+id
+
+tournamentId
+
+roundNumber
+
+boardNumber
+
+whitePlayerId
+
+blackPlayerId
+
+chessResultsResult
+
+submittedResult
+
+submittedBy
+
+submittedAt
+
+status
+
+approvedBy
+
+approvedAt
+
+rejectionReason
+
+updatedAt
+
+Separar os dados importados do Chess-Results dos dados operacionais.
+
+Nunca utilizar um único campo para representar simultaneamente o resultado oficial publicado e o resultado informado pelo árbitro.
+
+Criar índices necessários.
+
+Criar regras de segurança do Firestore.
+
+Utilizar transações quando necessário para evitar conflitos de atualização.
+
+13. CONFIGURAÇÃO E DEPLOY NA VERCEL
+
+Preparar o projeto para publicação na Vercel.
+
+Criar:
+
+Arquivo de configuração do Next.js.
+
+Configuração TypeScript.
+
+Arquivo de exemplo de variáveis de ambiente.
+
+README.md.
+
+Instruções para configurar Firebase.
+
+Instruções para configurar Authentication.
+
+Instruções para configurar Firestore.
+
+Instruções para configurar regras de segurança.
+
+Instruções para conectar GitHub e Vercel.
+
+Utilizar variáveis de ambiente para as configurações.
+
+Exemplo:
+
+NEXT_PUBLIC_FIREBASE_API_KEY=
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=
+NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=
+NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=
+NEXT_PUBLIC_FIREBASE_APP_ID=
+
+Não colocar credenciais administrativas no frontend.
+
+Se utilizar Firebase Admin SDK, suas credenciais deverão permanecer exclusivamente no servidor.
+
+A aplicação deverá funcionar com npm install e npm run build.
+
+14. REGRAS IMPORTANTES DE IMPLEMENTAÇÃO
+
+Não criar somente telas demonstrativas.
+
+Implementar funcionalidades reais.
+
+Não utilizar dados falsos sem identificá-los como demonstração.
+
+Não inventar APIs.
+
+Não utilizar armazenamento local como substituto do Firestore.
+
+Não permitir acesso indevido entre árbitros.
+
+Não sobrescrever resultados aprovados durante sincronizações.
+
+Não criar complexidade desnecessária.
+
+Manter código organizado e reutilizável.
+
+Tratar estados de carregamento, sucesso e erro.
+
+Garantir responsividade em todos os módulos.
+
+Priorizar a experiência de uso durante torneios presenciais.
+
+15. ORDEM DE EXECUÇÃO
+
+Desenvolva o projeto por etapas, mantendo a aplicação executável ao final de cada etapa.
+
+ETAPA 1:
+Criar a estrutura Next.js, layout, identidade visual e navegação.
+
+ETAPA 2:
+Implementar Firebase Authentication, Firestore e perfis.
+
+ETAPA 3:
+Implementar cadastro de torneios e integração com Chess-Results.
+
+ETAPA 4:
+Implementar sincronização de jogadores, rodadas e emparceiramentos.
+
+ETAPA 5:
+Implementar distribuição de mesas e área do árbitro auxiliar.
+
+ETAPA 6:
+Implementar painel do árbitro principal e aprovação de resultados.
+
+ETAPA 7:
+Implementar histórico, relatórios e exportação.
+
+ETAPA 8:
+Realizar testes, revisar segurança e preparar deploy na Vercel.
+
+Comece construindo a aplicação com uma estrutura sólida e visual profissional.
+
+Priorize a integração com o Chess-Results como validação técnica. Se a extração não funcionar, não simule seu funcionamento: documente a limitação e implemente a alternativa de importação Excel.
+
+Ao final, apresente:
+
+Estrutura de pastas.
+
+Funcionalidades implementadas.
+
+Arquivos de configuração.
+
+Variáveis de ambiente necessárias.
+
+Passos para conectar ao Firebase.
+
+Passos para publicar na Vercel.
