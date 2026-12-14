@@ -34,7 +34,6 @@ import { parsePlayersFromExcel } from '../lib/excelParser';
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 import {
-  TOURNAMENT_STATUS_LABELS,
   type ArbiterRecord,
   type ImportedRoundLink,
   type ImportedTournamentResponse,
@@ -71,19 +70,12 @@ const EMPTY_FORM: TournamentFormState = {
   endDate: '',
   chiefArbiterId: '',
   chiefArbiterName: '',
-  status: 'PLANEJADO',
+  status: 'EM_ANDAMENTO',
   roundsCount: 6,
   playersCount: 0,
   organizer: '',
   timeControl: '',
   importSource: 'MANUAL',
-};
-
-const STATUS_TEXT_CLASS: Record<TournamentStatus, string> = {
-  PLANEJADO: 'text-slate-600 dark:text-slate-400',
-  EM_ANDAMENTO: 'text-emerald-700 dark:text-emerald-400',
-  PAUSADO: 'text-amber-700 dark:text-amber-400',
-  FINALIZADO: 'text-slate-700 dark:text-slate-300',
 };
 
 export function TournamentsView() {
@@ -95,7 +87,6 @@ export function TournamentsView() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [statusFilter, setStatusFilter] = useState<'ALL' | TournamentStatus>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
 
   // Form / Importer View State
@@ -169,18 +160,9 @@ export function TournamentsView() {
     );
   }, [arbiters]);
 
-  const metrics = useMemo(() => {
-    const total = tournaments.length;
-    const active = tournaments.filter((t) => t.status === 'EM_ANDAMENTO').length;
-    const planned = tournaments.filter((t) => t.status === 'PLANEJADO').length;
-    const totalPlayers = tournaments.reduce((acc, t) => acc + (t.playersCount || 0), 0);
-    return { total, active, planned, totalPlayers };
-  }, [tournaments]);
-
   const filteredTournaments = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return tournaments.filter((t) => {
-      if (statusFilter !== 'ALL' && t.status !== statusFilter) return false;
       if (!q) return true;
       return (
         t.name.toLowerCase().includes(q) ||
@@ -188,7 +170,7 @@ export function TournamentsView() {
         (t.chiefArbiterName || '').toLowerCase().includes(q)
       );
     });
-  }, [tournaments, statusFilter, searchTerm]);
+  }, [tournaments, searchTerm]);
 
   const filteredInspectedPlayers = useMemo(() => {
     const q = playerSearch.trim().toLowerCase();
@@ -750,25 +732,7 @@ export function TournamentsView() {
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Status
-                  </label>
-                  <select
-                    value={form.status}
-                    onChange={(e) =>
-                      setForm((f) => ({ ...f, status: e.target.value as TournamentStatus }))
-                    }
-                    className="w-full min-h-[42px] px-2.5 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200"
-                  >
-                    <option value="PLANEJADO">Planejado</option>
-                    <option value="EM_ANDAMENTO">Em andamento</option>
-                    <option value="PAUSADO">Pausado</option>
-                    <option value="FINALIZADO">Finalizado</option>
-                  </select>
-                </div>
-
+              <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                     Rodadas
@@ -912,62 +876,9 @@ export function TournamentsView() {
         </div>
       )}
 
-      {/* KPI Metrics Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Torneios cadastrados</p>
-          <p className="font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
-            {metrics.total}
-          </p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Em andamento</p>
-          <p className="font-mono text-2xl font-semibold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
-            {metrics.active}
-          </p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Planejados</p>
-          <p className="font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
-            {metrics.planned}
-          </p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Jogadores importados</p>
-          <p className="font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
-            {metrics.totalPlayers}
-          </p>
-        </div>
-      </div>
-
-      {/* Filters */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg overflow-x-auto">
-          {(
-            [
-              { id: 'ALL', label: 'Todos' },
-              { id: 'EM_ANDAMENTO', label: 'Em andamento' },
-              { id: 'PLANEJADO', label: 'Planejados' },
-              { id: 'PAUSADO', label: 'Pausados' },
-              { id: 'FINALIZADO', label: 'Finalizados' },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                statusFilter === tab.id
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="relative w-full lg:w-80">
+      {/* Search */}
+      <div className="flex items-center justify-between gap-4">
+        <div className="relative w-full sm:max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
@@ -1011,7 +922,7 @@ export function TournamentsView() {
           <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             {tournaments.length === 0
               ? 'Cadastre um torneio importando os dados do Chess-Results ou carregando uma planilha Excel.'
-              : 'Ajuste os filtros de status ou a busca para localizar o torneio desejado.'}
+              : 'Ajuste o termo de busca para localizar o torneio desejado.'}
           </p>
           {isAdmin && tournaments.length === 0 && !formOpen && (
             <div className="pt-2">
@@ -1038,9 +949,6 @@ export function TournamentsView() {
                   <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
                     {t.name}
                   </h3>
-                  <span className={`text-xs font-semibold ${STATUS_TEXT_CLASS[t.status]}`}>
-                    {TOURNAMENT_STATUS_LABELS[t.status]}
-                  </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
