@@ -139,9 +139,9 @@ function MatchStatusIcon({ status }: { status: MatchStatus }) {
       <span
         title={label}
         aria-label={label}
-        className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900"
+        className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900"
       >
-        <CheckCircle2 className="w-4 h-4" />
+        <CheckCircle2 className="w-3.5 h-3.5" />
       </span>
     );
   }
@@ -150,9 +150,9 @@ function MatchStatusIcon({ status }: { status: MatchStatus }) {
       <span
         title={label}
         aria-label={label}
-        className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-900"
+        className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-900"
       >
-        <Clock className="w-4 h-4" />
+        <Clock className="w-3.5 h-3.5" />
       </span>
     );
   }
@@ -161,9 +161,9 @@ function MatchStatusIcon({ status }: { status: MatchStatus }) {
       <span
         title={label}
         aria-label={label}
-        className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-900"
+        className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-900"
       >
-        <AlertTriangle className="w-4 h-4" />
+        <AlertTriangle className="w-3.5 h-3.5" />
       </span>
     );
   }
@@ -171,9 +171,9 @@ function MatchStatusIcon({ status }: { status: MatchStatus }) {
     <span
       title={label}
       aria-label={label}
-      className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+      className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
     >
-      <CircleDashed className="w-4 h-4" />
+      <CircleDashed className="w-3.5 h-3.5" />
     </span>
   );
 }
@@ -581,7 +581,7 @@ export function ArbiterBoardsView() {
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {visibleMatches.map((match) => {
             const nonPlayable = isNonPlayableMatch(match);
             const isApprovedLocked = isAuxiliary && match.status === 'APROVADO';
@@ -597,18 +597,18 @@ export function ArbiterBoardsView() {
             return (
               <div
                 key={match.id}
-                className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 ${
+                className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2.5 ${
                   nonPlayable ? 'opacity-75' : ''
                 }`}
               >
                 {/* Card Header: Mesa + Status Icon */}
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-mono text-sm font-bold tracking-wide text-slate-900 dark:text-slate-100 tabular-nums">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100 tabular-nums">
                       MESA {String(match.boardNumber).padStart(2, '0')}
                     </span>
                     {nonPlayable && (
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
                         · Automática (não entra na contagem)
                       </span>
                     )}
@@ -618,11 +618,11 @@ export function ArbiterBoardsView() {
                 </div>
 
                 {/* Players with White / Black Pawn Icons & Outcome Tags */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-2.5 border-y border-slate-100 dark:border-slate-800">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <ChessPawnIcon pieceColor="white" className="w-5 h-5 shrink-0 mt-0.5" />
-                    <div className="min-w-0 flex flex-col items-start gap-1">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate max-w-full">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 py-2 border-y border-slate-100 dark:border-slate-800">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <ChessPawnIcon pieceColor="white" className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex flex-col items-start gap-0.5">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate max-w-full leading-snug">
                         {match.whiteTitle ? (
                           <span className="font-mono text-xs text-slate-500 mr-1">
                             {match.whiteTitle}
@@ -634,10 +634,10 @@ export function ArbiterBoardsView() {
                     </div>
                   </div>
 
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <ChessPawnIcon pieceColor="black" className="w-5 h-5 shrink-0 mt-0.5" />
-                    <div className="min-w-0 flex flex-col items-start gap-1">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate max-w-full">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <ChessPawnIcon pieceColor="black" className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex flex-col items-start gap-0.5">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate max-w-full leading-snug">
                         {match.blackTitle ? (
                           <span className="font-mono text-xs text-slate-500 mr-1">
                             {match.blackTitle}
@@ -652,7 +652,7 @@ export function ArbiterBoardsView() {
 
                 {/* Rejection Banner */}
                 {match.status === 'REJEITADO' && (
-                  <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 space-y-1">
+                  <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 space-y-0.5">
                     <p className="font-semibold">Correção solicitada pelo Árbitro Principal:</p>
                     <p>{match.rejectionReason || 'Verifique o resultado na mesa e reenvie.'}</p>
                   </div>
@@ -668,10 +668,10 @@ export function ArbiterBoardsView() {
                   </div>
                 )}
 
-                {/* Large One-Hand Touch Result Buttons (only for playable matches) */}
+                {/* Compact Touch Result Buttons (only for playable matches) */}
                 {!nonPlayable && !isApprovedLocked && (
-                  <div className="space-y-2.5">
-                    <div className="grid grid-cols-3 gap-2.5">
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-3 gap-2">
                       {PRIMARY_RESULT_OPTIONS.map((resOpt) => {
                         const isChosen =
                           selectedOption === resOpt ||
@@ -684,7 +684,7 @@ export function ArbiterBoardsView() {
                             onClick={() =>
                               setPendingConfirm({ matchId: match.id, result: resOpt })
                             }
-                            className={`min-h-[52px] rounded-lg font-mono text-base font-bold transition-colors cursor-pointer ${
+                            className={`min-h-[36px] py-1 rounded-md font-mono text-sm font-bold transition-colors cursor-pointer ${
                               isChosen
                                 ? 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900'
                                 : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700'
@@ -710,7 +710,7 @@ export function ArbiterBoardsView() {
                             onClick={() =>
                               setPendingConfirm({ matchId: match.id, result: opt.value })
                             }
-                            className={`min-h-[32px] px-1.5 py-1 rounded-md text-[11px] font-mono font-medium border transition-colors cursor-pointer truncate ${
+                            className={`min-h-[28px] px-1.5 py-0.5 rounded-md text-[11px] font-mono font-medium border transition-colors cursor-pointer truncate ${
                               isChosen
                                 ? 'bg-[#0F1E36] text-white border-[#0F1E36] dark:bg-slate-100 dark:text-slate-900'
                                 : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -726,10 +726,10 @@ export function ArbiterBoardsView() {
 
                 {/* Inline 1-Tap Confirmation Bar */}
                 {selectedOption && (
-                  <div className="p-3.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <span className="text-sm text-slate-800 dark:text-slate-100">
+                  <div className="p-2.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <span className="text-xs sm:text-sm text-slate-800 dark:text-slate-100">
                       Confirmar resultado{' '}
-                      <strong className="font-mono text-base">{selectedOption}</strong> para a Mesa{' '}
+                      <strong className="font-mono text-sm sm:text-base">{selectedOption}</strong> para a Mesa{' '}
                       <strong className="font-mono">
                         {String(match.boardNumber).padStart(2, '0')}
                       </strong>
@@ -740,7 +740,7 @@ export function ArbiterBoardsView() {
                         type="button"
                         disabled={isSubmitting}
                         onClick={() => setPendingConfirm(null)}
-                        className="min-h-[44px] px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg cursor-pointer"
+                        className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md cursor-pointer"
                       >
                         Cancelar
                       </button>
@@ -748,7 +748,7 @@ export function ArbiterBoardsView() {
                         type="button"
                         disabled={isSubmitting}
                         onClick={() => void handleConfirmSend(match, selectedOption)}
-                        className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-60 cursor-pointer"
+                        className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md disabled:opacity-60 cursor-pointer"
                       >
                         <Send className="w-3.5 h-3.5" />
                         {isSubmitting ? 'Enviando...' : 'Confirmar envio'}

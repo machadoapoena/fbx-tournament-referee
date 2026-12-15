@@ -8,6 +8,7 @@ import {
   KeyRound,
   LogOut,
   Mail,
+  MonitorPlay,
   RefreshCw,
   ShieldCheck,
   Sun,
@@ -15,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { ChessEmblem } from './ChessEmblem';
+import { ShowroomModal } from './ShowroomModal';
 
 function translateAuthError(error: unknown): { message: string; showProviderGuide?: boolean } {
   const code = (error as { code?: string })?.code || '';
@@ -70,6 +71,8 @@ export function LoginView() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showProviderGuide, setShowProviderGuide] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [logoError, setLogoError] = useState(false);
+  const [showroomOpen, setShowroomOpen] = useState(false);
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,13 +157,7 @@ export function LoginView() {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 space-y-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <ChessEmblem className="w-8 h-8" />
-              <span className="font-display font-bold text-lg text-slate-900 dark:text-slate-100">
-                Chess Arbiter
-              </span>
-            </div>
+          <div className="flex items-center justify-end">
             <button
               type="button"
               onClick={toggleTheme}
@@ -234,13 +231,6 @@ export function LoginView() {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 space-y-5">
-          <div className="flex items-center gap-3">
-            <ChessEmblem className="w-8 h-8" />
-            <span className="font-display font-bold text-lg text-slate-900 dark:text-slate-100">
-              Chess Arbiter
-            </span>
-          </div>
-
           {profileLoading ? (
             <div className="space-y-3 py-4">
               <div className="h-5 w-48 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
@@ -302,13 +292,7 @@ export function LoginView() {
           }}
         />
 
-        <div className="relative z-10 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <ChessEmblem className="w-8 h-8" />
-            <span className="font-display text-lg font-bold tracking-tight whitespace-nowrap">
-              Chess Arbiter
-            </span>
-          </div>
+        <div className="relative z-10 flex items-center justify-end">
           <button
             type="button"
             onClick={toggleTheme}
@@ -370,15 +354,35 @@ export function LoginView() {
         </div>
 
         <div className="max-w-md w-full mx-auto space-y-8">
-          <div className="space-y-2">
-            <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-slate-100">
-              {mode === 'login' ? 'Entrar no painel de arbitragem' : 'Recuperar senha de acesso'}
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              {mode === 'login'
-                ? 'Utilize seu e-mail e senha cadastrados ou acesse com sua conta Google.'
-                : 'Informe o e-mail da sua conta para receber instruções de redefinição.'}
-            </p>
+          <div className="space-y-4">
+            <div className="flex justify-center">
+              {!logoError ? (
+                <div className="inline-flex items-center justify-center p-2.5 rounded-2xl bg-white border border-slate-200 dark:border-slate-700 shadow-sm">
+                  <img
+                    src="https://i0.wp.com/fbx.org.br/wp-content/uploads/2022/05/Logo-FBX-1.png?resize=512%2C512"
+                    alt="Logo FBX"
+                    referrerPolicy="no-referrer"
+                    onError={() => setLogoError(true)}
+                    className="w-24 h-24 object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
+                  <ShieldCheck className="w-7 h-7" />
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2 text-center">
+              <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-slate-100">
+                {mode === 'login' ? 'Entrar no painel de arbitragem' : 'Recuperar senha de acesso'}
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                {mode === 'login'
+                  ? 'Utilize seu e-mail e senha cadastrados ou acesse com sua conta Google.'
+                  : 'Informe o e-mail da sua conta para receber instruções de redefinição.'}
+              </p>
+            </div>
           </div>
 
           {errorMsg && (
@@ -537,11 +541,31 @@ export function LoginView() {
             </>
           )}
 
+          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setShowroomOpen(true)}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-[#0F1E36] dark:text-slate-100 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors cursor-pointer"
+            >
+              <MonitorPlay className="w-4 h-4 shrink-0" />
+              <span>Showroom</span>
+            </button>
+            <p className="text-xs text-slate-500 dark:text-slate-400 text-center leading-relaxed">
+              Acompanhe resultados e o mapa de mesas ao vivo sem precisar fazer login.
+            </p>
+          </div>
+
           <p className="text-xs text-slate-500 dark:text-slate-400 text-center leading-relaxed">
             Novos árbitros e acessos são cadastrados exclusivamente pelo administrador do sistema.
           </p>
         </div>
       </div>
+
+      <ShowroomModal
+        open={showroomOpen}
+        onClose={() => setShowroomOpen(false)}
+        allowSelection
+      />
     </div>
   );
 }

@@ -18,8 +18,6 @@ import {
   Check,
   CheckCircle2,
   CheckSquare,
-  ChevronLeft,
-  ChevronRight,
   CircleDashed,
   Clock,
   Edit3,
@@ -32,7 +30,6 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
@@ -48,6 +45,7 @@ import {
 } from '../types/chessArbiter';
 import { getPlayerOutcomes, isNonPlayableMatch, PlayerOutcomeTag } from './ArbiterBoardsView';
 import { ChessPawnIcon } from './ChessEmblem';
+import { ShowroomModal } from './ShowroomModal';
 
 function ChiefStatusIcon({ status, nonPlayable }: { status: MatchStatus; nonPlayable: boolean }) {
   if (nonPlayable) {
@@ -130,7 +128,6 @@ export function ChiefArbiterPanelView() {
   // View Mode & Selection & Modals
   const [viewMode, setViewMode] = useState<'LIST' | 'GRID'>('LIST');
   const [showroomOpen, setShowroomOpen] = useState(false);
-  const [carouselIndex, setCarouselIndex] = useState(0);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [detailMatchId, setDetailMatchId] = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<MatchRecord | null>(null);
@@ -148,23 +145,6 @@ export function ChiefArbiterPanelView() {
     () => matches.find((m) => m.id === detailMatchId) || null,
     [matches, detailMatchId],
   );
-
-  const showroomSlides = useMemo(() => {
-    const playable = matches.filter((m) => !isNonPlayableMatch(m));
-    return playable.length > 0 ? playable : matches;
-  }, [matches]);
-
-  useEffect(() => {
-    setCarouselIndex(0);
-  }, [selectedTournamentId, selectedRound, showroomOpen]);
-
-  useEffect(() => {
-    if (!showroomOpen || showroomSlides.length <= 1) return;
-    const timer = window.setInterval(() => {
-      setCarouselIndex((prev) => (prev + 1) % showroomSlides.length);
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [showroomOpen, showroomSlides.length]);
 
   const selectedTournament = useMemo(
     () => tournaments.find((t) => t.id === selectedTournamentId) || null,
@@ -1024,10 +1004,7 @@ export function ChiefArbiterPanelView() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setCarouselIndex(0);
-                    setShowroomOpen(true);
-                  }}
+                  onClick={() => setShowroomOpen(true)}
                   className="min-h-[36px] inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0F1E36] hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200 rounded-lg transition-colors cursor-pointer shrink-0"
                 >
                   <MonitorPlay className="w-4 h-4" />
@@ -1729,293 +1706,13 @@ export function ChiefArbiterPanelView() {
           </form>
         </div>
       )}
-      {/* Showroom Large Presentation Modal */}
-      {showroomOpen && (() => {
-        const totalSlides = showroomSlides.length;
-        const safeIndex = totalSlides > 0 ? carouselIndex % totalSlides : 0;
-        const currentSlide = totalSlides > 0 ? showroomSlides[safeIndex] : null;
-        const slideOutcomes = currentSlide && !isNonPlayableMatch(currentSlide)
-          ? getPlayerOutcomes(currentSlide.submittedResult || currentSlide.chessResultsResult)
-          : { white: null, black: null };
-        const slideScore = currentSlide
-          ? currentSlide.submittedResult || currentSlide.chessResultsResult || '×'
-          : '×';
-
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-3 sm:p-6">
-            <div className="max-w-7xl w-full max-h-[94vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-              {/* Modal Header */}
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 bg-slate-50/80 dark:bg-slate-950/70">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <MonitorPlay className="w-5 h-5 text-[#0F1E36] dark:text-slate-100 shrink-0" />
-                    <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
-                      {selectedTournament?.name || 'Torneio'}
-                    </h2>
-                    <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-semibold bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900">
-                      Rodada {selectedRound}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Showroom ao vivo · {metrics.approved}/{metrics.total} mesas aprovadas ({metrics.completionPct}%)
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowroomOpen(false)}
-                  aria-label="Fechar Showroom"
-                  className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Scrollable Showroom Body */}
-              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
-                {/* Football-Broadcast Style Scoreboard Carousel (5s auto-advance) */}
-                {currentSlide && (
-                  <div className="rounded-2xl bg-slate-950 text-white border border-slate-800 p-4 sm:p-6 shadow-lg">
-                    {/* Top Scoreboard Bar */}
-                    <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-800">
-                      <div className="flex items-center gap-2.5">
-                        <span className="px-2.5 py-1 rounded-md bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 font-mono text-xs font-bold tracking-wider">
-                          MESA {String(currentSlide.boardNumber).padStart(2, '0')}
-                        </span>
-                        <span className="text-xs text-slate-300 font-medium">
-                          {MATCH_STATUS_LABELS[currentSlide.status]}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-mono text-slate-400 hidden sm:inline">
-                          Atualiza a cada 5s
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCarouselIndex((prev) => (prev - 1 + totalSlides) % totalSlides)
-                          }
-                          aria-label="Partida anterior"
-                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
-                        >
-                          <ChevronLeft className="w-4 h-4" />
-                        </button>
-                        <span className="font-mono text-xs tabular-nums text-slate-300 min-w-[44px] text-center">
-                          {safeIndex + 1}/{totalSlides}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCarouselIndex((prev) => (prev + 1) % totalSlides)
-                          }
-                          aria-label="Próxima partida"
-                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
-                        >
-                          <ChevronRight className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Animated Football Scoreboard Row */}
-                    <div className="relative overflow-hidden pt-5">
-                      <AnimatePresence mode="popLayout" initial={false}>
-                        <motion.div
-                          key={currentSlide.id}
-                          initial={{ opacity: 0, x: 24 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          exit={{ opacity: 0, x: -24 }}
-                          transition={{
-                            duration: 0.6,
-                            ease: [0.22, 1, 0.36, 1],
-                          }}
-                          className="grid grid-cols-1 md:grid-cols-11 items-center gap-4"
-                        >
-                        {/* White Player */}
-                        <div className="md:col-span-4 flex items-center gap-3 min-w-0">
-                          <ChessPawnIcon pieceColor="white" className="w-8 h-8 shrink-0" />
-                          <div className="min-w-0 flex flex-col items-start gap-1.5">
-                            <div className="flex flex-wrap items-baseline gap-2">
-                              {currentSlide.whiteTitle && (
-                                <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold">
-                                  {currentSlide.whiteTitle}
-                                </span>
-                              )}
-                              <span className="font-display text-lg sm:text-2xl font-bold text-white leading-tight break-words">
-                                {currentSlide.whitePlayerName}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              {currentSlide.whiteRating ? (
-                                <span className="font-mono text-xs text-slate-400">
-                                  Rating {currentSlide.whiteRating}
-                                </span>
-                              ) : null}
-                              {slideOutcomes.white && (
-                                <PlayerOutcomeTag outcome={slideOutcomes.white} />
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Center Scoreboard Box */}
-                        <div className="md:col-span-3 flex flex-col items-center justify-center">
-                          <div className="px-6 py-3 rounded-xl bg-slate-900 border-2 border-slate-700 text-center min-w-[148px]">
-                            <div className="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums tracking-tight text-white leading-none">
-                              {slideScore}
-                            </div>
-                            <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mt-1.5">
-                              {currentSlide.submittedResult
-                                ? currentSlide.status === 'APROVADO'
-                                  ? 'Resultado Oficial'
-                                  : 'Aguardando Conferência'
-                                : 'Em andamento'}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Black Player */}
-                        <div className="md:col-span-4 flex items-center md:flex-row-reverse gap-3 min-w-0">
-                          <ChessPawnIcon pieceColor="black" className="w-8 h-8 shrink-0" />
-                          <div className="min-w-0 flex flex-col items-start md:items-end md:text-right gap-1.5">
-                            <div className="flex flex-wrap items-baseline md:justify-end gap-2">
-                              {currentSlide.blackTitle && (
-                                <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold">
-                                  {currentSlide.blackTitle}
-                                </span>
-                              )}
-                              <span className="font-display text-lg sm:text-2xl font-bold text-white leading-tight break-words">
-                                {currentSlide.blackPlayerName}
-                              </span>
-                            </div>
-                            <div className="flex items-center md:justify-end gap-2 flex-wrap">
-                              {slideOutcomes.black && (
-                                <PlayerOutcomeTag outcome={slideOutcomes.black} />
-                              )}
-                              {currentSlide.blackRating ? (
-                                <span className="font-mono text-xs text-slate-400">
-                                  Rating {currentSlide.blackRating}
-                                </span>
-                              ) : null}
-                            </div>
-                          </div>
-                        </div>
-                        </motion.div>
-                      </AnimatePresence>
-                    </div>
-
-                    {/* Smooth 5s Auto-Advance Progress Indicator */}
-                    {totalSlides > 1 && (
-                      <div className="mt-5 h-0.5 w-full bg-slate-800/80 rounded-full overflow-hidden">
-                        <motion.div
-                          key={`${currentSlide.id}-${safeIndex}`}
-                          initial={{ scaleX: 0 }}
-                          animate={{ scaleX: 1 }}
-                          transition={{ duration: 5, ease: 'linear' }}
-                          style={{ transformOrigin: 'left center' }}
-                          className="h-full w-full bg-emerald-500/70"
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Legend + Full Board Map for Selected Tournament & Round */}
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-300">
-                    <div className="flex flex-wrap items-center gap-4">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-3.5 h-3.5 rounded border-2 border-slate-400 dark:border-slate-500 bg-white dark:bg-slate-900 inline-block" />
-                        Falta resultado
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-3.5 h-3.5 rounded border-2 border-amber-500 bg-amber-100 dark:bg-amber-950/60 inline-block" />
-                        Aguardando conferência
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-3.5 h-3.5 rounded border-2 border-emerald-500 bg-emerald-100 dark:bg-emerald-950/60 inline-block" />
-                        Aprovado
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-3.5 h-3.5 rounded border-2 border-red-500 bg-red-100 dark:bg-red-950/60 inline-block" />
-                        Rejeitado
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-3.5 h-3.5 rounded border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 inline-block" />
-                        BYE / Automática
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-slate-400">
-                      Clique em uma mesa para destacá-la no placar
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-3">
-                    {matches.map((m) => {
-                      const nonPlayable = isNonPlayableMatch(m);
-                      const isFeatured = currentSlide?.id === m.id;
-                      let tileStyle =
-                        'border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100';
-                      let icon = <CircleDashed className="w-3.5 h-3.5 text-slate-400" />;
-
-                      if (nonPlayable) {
-                        tileStyle =
-                          'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/50 text-slate-400 dark:text-slate-500 opacity-75';
-                        icon = <MinusCircle className="w-3.5 h-3.5 text-slate-400" />;
-                      } else if (m.status === 'APROVADO') {
-                        tileStyle =
-                          'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100';
-                        icon = <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />;
-                      } else if (m.status === 'AGUARDANDO_CONFERENCIA') {
-                        tileStyle =
-                          'border-amber-500 bg-amber-50/80 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100';
-                        icon = <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />;
-                      } else if (m.status === 'REJEITADO') {
-                        tileStyle =
-                          'border-red-500 bg-red-50/80 dark:bg-red-950/40 text-red-950 dark:text-red-100';
-                        icon = <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />;
-                      }
-
-                      const slideIdx = showroomSlides.findIndex((s) => s.id === m.id);
-
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => {
-                            if (slideIdx >= 0) setCarouselIndex(slideIdx);
-                          }}
-                          title={`Mesa ${String(m.boardNumber).padStart(2, '0')}: ${m.whitePlayerName} × ${m.blackPlayerName}`}
-                          className={`aspect-square min-h-[86px] rounded-xl border-2 p-2.5 flex flex-col justify-between text-left transition-all duration-500 ease-out cursor-pointer ${tileStyle} ${
-                            isFeatured
-                              ? 'ring-2 ring-offset-2 ring-[#0F1E36] dark:ring-white dark:ring-offset-slate-900 scale-[1.03]'
-                              : 'hover:-translate-y-0.5'
-                          }`}
-                        >
-                          <div className="w-full flex items-center justify-between gap-1">
-                            <span className="text-[10px] font-medium uppercase tracking-wider opacity-70">
-                              Mesa
-                            </span>
-                            {icon}
-                          </div>
-
-                          <div className="w-full text-center font-mono text-2xl font-bold tabular-nums leading-none">
-                            {String(m.boardNumber).padStart(2, '0')}
-                          </div>
-
-                          <div className="w-full text-center font-mono text-[11px] font-semibold truncate opacity-85">
-                            {nonPlayable ? 'BYE' : m.submittedResult || 'Sem placar'}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      <ShowroomModal
+        open={showroomOpen}
+        onClose={() => setShowroomOpen(false)}
+        tournamentName={selectedTournament?.name}
+        roundNumber={selectedRound}
+        matches={matches}
+      />
     </div>
   );
 }

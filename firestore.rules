@@ -300,10 +300,10 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(arbiterId);
     }
 
-    // Collection: tournaments
+    // Collection: tournaments (public read for Showroom live scoreboard; writes strictly Admin)
     match /tournaments/{tournamentId} {
-      allow get: if isActiveUser() && isValidId(tournamentId);
-      allow list: if isActiveUser();
+      allow get: if isValidId(tournamentId);
+      allow list: if true;
 
       allow create: if isAdmin()
         && isValidId(tournamentId)
@@ -397,18 +397,14 @@ service cloud.firestore {
         allow delete: if isAdmin() && isValidId(tournamentId) && isValidId(roundId);
       }
 
-      // Subcollection: matches
+      // Subcollection: matches (public read for Showroom live scoreboard; writes strictly Arbiters/Admin)
       match /matches/{matchId} {
-        allow get: if isActiveUser()
-          && isValidId(tournamentId)
+        allow get: if isValidId(tournamentId)
           && isValidId(matchId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
-          && (isAdmin() || isChiefArbiterUser() || resource.data.assignedArbiterUid == request.auth.uid);
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
 
-        allow list: if isActiveUser()
-          && isValidId(tournamentId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
-          && (isAdmin() || isChiefArbiterUser() || resource.data.assignedArbiterUid == request.auth.uid);
+        allow list: if isValidId(tournamentId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
 
         allow create: if (isAdmin() || isChiefArbiterUser())
           && isValidId(tournamentId)
