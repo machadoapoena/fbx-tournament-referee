@@ -3,26 +3,39 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
-import { AppShell, type ActiveTab } from './components/AppShell';
-import { ArbiterBoardsView } from './components/ArbiterBoardsView';
+import { useEffect, useMemo, useState } from 'react';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { AppShell, type ActiveTab, type NavBadge } from './components/AppShell';
+import { ArbiterBoardsView, isNonPlayableMatch } from './components/ArbiterBoardsView';
 import { ArbitersView } from './components/ArbitersView';
 import { ChiefArbiterPanelView } from './components/ChiefArbiterPanelView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAUpdatePrompt } from './components/PWAUpdatePrompt';
 import { ResultHistoryView } from './components/ResultHistoryView';
 import { RoundSyncAndBoardsView } from './components/RoundSyncAndBoardsView';
 import { TournamentsView } from './components/TournamentsView';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { TournamentDataProvider, useTournamentData } from './context/TournamentDataContext';
+import { db } from './lib/firebase';
+import type { MatchRecord } from './types/chessArbiter';
 
 function ChessArbiterContent() {
   const { user, profile, authReady, profileLoading, profileError } = useAuth();
+  const { tournaments } = useTournamentData();
   const [activeTab, setActiveTab] = useState<ActiveTab | null>(null);
+  const [activeTournamentId, setActiveTournamentId] = useState('');
+  const [waitingBadgeCount, setWaitingBadgeCount] = useState(0);
+  const [rejectedBadgeCount, setRejectedBadgeCount] = useState(0);
 
   useEffect(() => {
     if (!profile) {
       setActiveTab(null);
+      setActiveTournamentId('');
+      setWaitingBadgeCount(0);
+      setRejectedBadgeCount(0);
       return;
     }
     setActiveTab((prev) => {
@@ -32,6 +45,93 @@ function ChessArbiterContent() {
       return 'chief-panel';
     });
   }, [profile]);
+
+  // Select default tournament from shared session cache
+  useEffect(() => {
+    if (!profile?.active || activeTournamentId || tournaments.length === 0) return;
+    const preferred = tournaments.find((t) => t.status === 'EM_ANDAMENTO') || tournaments[0];
+    setActiveTournamentId(preferred.id);
+  }, [profile?.active, activeTournamentId, tournaments]);
+
+  const isAdmin = profile?.role === 'ADMINISTRADOR';
+  const isChief = profile?.role === 'ARBITRO_PRINCIPAL';
+  const canVerify = Boolean(isAdmin || isChief);
+
+  let resolvedTab: ActiveTab = activeTab || (canVerify ? 'chief-panel' : 'my-boards');
+  if (resolvedTab === 'arbiters' && !isAdmin) resolvedTab = 'my-boards';
+  if (
+    (resolvedTab === 'chief-panel' || resolvedTab === 'round-sync' || resolvedTab === 'history') &&
+    !canVerify
+  ) {
+    resolvedTab = 'my-boards';
+  }
+
+  // Avoid duplicate Firestore onSnapshot when the active view already listens to matches
+  const activeViewOwnsBadge =
+    (canVerify && resolvedTab === 'chief-panel') || (!canVerify && resolvedTab === 'my-boards');
+
+  // Lightweight fallback listener for sidebar badges only when away from chief-panel / my-boards
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || !profile?.active || !activeTournamentId) {
+      setWaitingBadgeCount(0);
+      setRejectedBadgeCount(0);
+      return;
+    }
+
+    if (activeViewOwnsBadge) {
+      return;
+    }
+
+    const matchesCol = collection(db, 'tournaments', activeTournamentId, 'matches');
+    const q = canVerify
+      ? query(matchesCol, where('status', '==', 'AGUARDANDO_CONFERENCIA'), limit(200))
+      : query(matchesCol, where('assignedArbiterUid', '==', user.uid), limit(200));
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          ...(d.data() as Omit<MatchRecord, 'id'>),
+          id: d.id,
+        }));
+        if (canVerify) {
+          const waiting = list.filter((m) => !isNonPlayableMatch(m)).length;
+          setWaitingBadgeCount(waiting);
+          setRejectedBadgeCount(0);
+        } else {
+          const rejected = list.filter(
+            (m) => !isNonPlayableMatch(m) && m.status === 'REJEITADO',
+          ).length;
+          setRejectedBadgeCount(rejected);
+          setWaitingBadgeCount(0);
+        }
+      },
+      () => {
+        // Keep UI responsive without breaking navigation on transient badge listener errors
+      },
+    );
+
+    return unsubscribe;
+  }, [authReady, user, profile?.active, activeTournamentId, canVerify, activeViewOwnsBadge]);
+
+  const navBadges = useMemo<Partial<Record<ActiveTab, NavBadge>>>(() => {
+    const badges: Partial<Record<ActiveTab, NavBadge>> = {};
+    if (canVerify && waitingBadgeCount > 0) {
+      badges['chief-panel'] = {
+        count: waitingBadgeCount,
+        tone: 'amber',
+        title: `${waitingBadgeCount} mesa(s) aguardando conferência`,
+      };
+    }
+    if (!canVerify && rejectedBadgeCount > 0) {
+      badges['my-boards'] = {
+        count: rejectedBadgeCount,
+        tone: 'red',
+        title: `${rejectedBadgeCount} mesa(s) rejeitada(s) solicitando correção`,
+      };
+    }
+    return badges;
+  }, [canVerify, waitingBadgeCount, rejectedBadgeCount]);
 
   if (!authReady) {
     return (
@@ -48,23 +148,22 @@ function ChessArbiterContent() {
     return <LoginView />;
   }
 
-  const isAdmin = profile.role === 'ADMINISTRADOR';
-  const isChief = profile.role === 'ARBITRO_PRINCIPAL';
-
-  let resolvedTab: ActiveTab = activeTab || (isAdmin || isChief ? 'chief-panel' : 'my-boards');
-  if (resolvedTab === 'arbiters' && !isAdmin) resolvedTab = 'my-boards';
-  if (
-    (resolvedTab === 'chief-panel' || resolvedTab === 'round-sync' || resolvedTab === 'history') &&
-    !isAdmin &&
-    !isChief
-  ) {
-    resolvedTab = 'my-boards';
-  }
-
   return (
-    <AppShell activeTab={resolvedTab} onSelectTab={setActiveTab}>
-      {resolvedTab === 'chief-panel' && <ChiefArbiterPanelView />}
-      {resolvedTab === 'my-boards' && <ArbiterBoardsView />}
+    <AppShell activeTab={resolvedTab} onSelectTab={setActiveTab} navBadges={navBadges}>
+      {resolvedTab === 'chief-panel' && (
+        <ChiefArbiterPanelView
+          activeTournamentId={activeTournamentId}
+          onSelectTournamentId={setActiveTournamentId}
+          onWaitingCountChange={setWaitingBadgeCount}
+        />
+      )}
+      {resolvedTab === 'my-boards' && (
+        <ArbiterBoardsView
+          activeTournamentId={activeTournamentId}
+          onSelectTournamentId={setActiveTournamentId}
+          onRejectedCountChange={setRejectedBadgeCount}
+        />
+      )}
       {resolvedTab === 'round-sync' && <RoundSyncAndBoardsView />}
       {resolvedTab === 'tournaments' && <TournamentsView />}
       {resolvedTab === 'history' && <ResultHistoryView />}
@@ -78,7 +177,11 @@ export default function App() {
     <ErrorBoundary>
       <ThemeProvider>
         <AuthProvider>
-          <ChessArbiterContent />
+          <TournamentDataProvider>
+            <ChessArbiterContent />
+            <OfflineIndicator />
+            <PWAUpdatePrompt />
+          </TournamentDataProvider>
         </AuthProvider>
       </ThemeProvider>
     </ErrorBoundary>

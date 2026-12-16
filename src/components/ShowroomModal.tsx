@@ -1,9 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   getDocs,
   limit,
-  onSnapshot,
   orderBy,
   query,
   where,
@@ -16,8 +15,16 @@ import {
   ChevronRight,
   CircleDashed,
   Clock,
+  Globe,
+  Maximize2,
+  Minimize2,
   MinusCircle,
   MonitorPlay,
+  Pause,
+  Play,
+  RefreshCw,
+  Search,
+  Trophy,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -25,6 +32,7 @@ import { db } from '../lib/firebase';
 import { formatReadableError } from '../lib/firestoreErrors';
 import {
   MATCH_STATUS_LABELS,
+  type ImportedStandingsResponse,
   type MatchRecord,
   type TournamentRecord,
 } from '../types/chessArbiter';
@@ -35,6 +43,7 @@ interface ShowroomModalProps {
   open: boolean;
   onClose: () => void;
   tournamentName?: string;
+  chessResultsUrl?: string;
   roundNumber?: number;
   matches?: MatchRecord[];
   allowSelection?: boolean;
@@ -44,11 +53,26 @@ export function ShowroomModal({
   open,
   onClose,
   tournamentName: externalTournamentName,
+  chessResultsUrl: externalChessResultsUrl,
   roundNumber: externalRoundNumber = 1,
   matches: externalMatches,
   allowSelection = false,
 }: ShowroomModalProps) {
+  const [viewTab, setViewTab] = useState<'BOARDS' | 'STANDINGS'>('BOARDS');
   const [carouselIndex, setCarouselIndex] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
+  const [isTvMode, setIsTvMode] = useState(false);
+  const [tvAutoRotateTabs, setTvAutoRotateTabs] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const nativeFullscreenRef = useRef(false);
+
+  // Official Standings state (Chess-Results)
+  const [standingsSearch, setStandingsSearch] = useState('');
+  const [standingsPage, setStandingsPage] = useState(0);
+  const [standingsPaused, setStandingsPaused] = useState(false);
+  const [officialStandings, setOfficialStandings] = useState<ImportedStandingsResponse | null>(null);
+  const [loadingOfficialStandings, setLoadingOfficialStandings] = useState(false);
+  const [officialStandingsError, setOfficialStandingsError] = useState<string | null>(null);
 
   // Self-managed state when allowSelection is true (e.g., public Showroom from Login screen)
   const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
@@ -57,45 +81,72 @@ export function ShowroomModal({
   const [internalMatches, setInternalMatches] = useState<MatchRecord[]>([]);
   const [loadingTournaments, setLoadingTournaments] = useState(false);
   const [loadingMatches, setLoadingMatches] = useState(false);
+  const [refreshingMatches, setRefreshingMatches] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Fetch tournaments when opened in selection mode
+  const [lastMatchesSyncAt, setLastMatchesSyncAt] = useState<string | null>(null);
+  const tournamentsFetchedAtRef = useRef<number>(0);
+
+  // Fetch tournaments via server-cached endpoint (with Firestore fallback)
   useEffect(() => {
     if (!open || !allowSelection) return;
+    // Reuse already loaded tournament list if fetched within the last 60s
+    if (tournaments.length > 0 && Date.now() - tournamentsFetchedAtRef.current < 60_000) {
+      return;
+    }
 
     let cancelled = false;
     setLoadingTournaments(true);
     setLoadError(null);
 
-    getDocs(query(collection(db, 'tournaments'), orderBy('createdAt', 'desc'), limit(100)))
-      .then((snap) => {
-        if (cancelled) return;
-        const list = snap.docs.map((d) => ({
-          ...(d.data() as Omit<TournamentRecord, 'id'>),
-          id: d.id,
-        }));
-        setTournaments(list);
-        if (list.length > 0) {
-          setSelectedTournamentId((prev) => {
-            if (prev && list.some((t) => t.id === prev)) return prev;
-            const active = list.find((t) => t.status === 'EM_ANDAMENTO') || list[0];
-            return active.id;
-          });
+    const applyTournaments = (list: TournamentRecord[]) => {
+      setTournaments(list);
+      tournamentsFetchedAtRef.current = Date.now();
+      if (list.length > 0) {
+        setSelectedTournamentId((prev) => {
+          if (prev && list.some((t) => t.id === prev)) return prev;
+          const active = list.find((t) => t.status === 'EM_ANDAMENTO') || list[0];
+          return active.id;
+        });
+      }
+    };
+
+    (async () => {
+      try {
+        const res = await fetch('/api/showroom?type=tournaments');
+        if (res.ok) {
+          const data = (await res.json()) as { tournaments?: TournamentRecord[] };
+          if (Array.isArray(data.tournaments)) {
+            if (!cancelled) applyTournaments(data.tournaments);
+            return;
+          }
         }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setLoadError(formatReadableError(err, 'Erro ao carregar torneios para o Showroom.'));
+        throw new Error('Fallback to Firestore');
+      } catch {
+        try {
+          const snap = await getDocs(
+            query(collection(db, 'tournaments'), orderBy('createdAt', 'desc'), limit(100)),
+          );
+          if (cancelled) return;
+          const list = snap.docs.map((d) => ({
+            ...(d.data() as Omit<TournamentRecord, 'id'>),
+            id: d.id,
+          }));
+          applyTournaments(list);
+        } catch (err) {
+          if (!cancelled) {
+            setLoadError(formatReadableError(err, 'Erro ao carregar torneios para o Showroom.'));
+          }
         }
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoadingTournaments(false);
-      });
+      }
+    })();
 
     return () => {
       cancelled = true;
     };
-  }, [open, allowSelection]);
+  }, [open, allowSelection, tournaments.length]);
 
   const selectedTournament = useMemo(
     () => tournaments.find((t) => t.id === selectedTournamentId) || null,
@@ -116,51 +167,174 @@ export function ShowroomModal({
     }
   }, [allowSelection, selectedTournament, selectedRound]);
 
-  // Real-time listener for matches when opened in selection mode
+  const fetchPublicMatches = useCallback(
+    async (forceRefresh = false, showSpinner = false) => {
+      if (!allowSelection || !selectedTournamentId) return;
+      if (showSpinner) {
+        setLoadingMatches(true);
+      } else if (forceRefresh) {
+        setRefreshingMatches(true);
+      }
+      setLoadError(null);
+
+      try {
+        const params = new URLSearchParams({
+          type: 'matches',
+          tournamentId: selectedTournamentId,
+          roundNumber: String(selectedRound),
+        });
+        if (forceRefresh) params.set('forceRefresh', '1');
+
+        const res = await fetch(`/api/showroom?${params.toString()}`);
+        if (res.ok) {
+          const data = (await res.json()) as {
+            matches?: MatchRecord[];
+            fetchedAt?: string;
+          };
+          if (Array.isArray(data.matches)) {
+            setInternalMatches(data.matches);
+            setLastMatchesSyncAt(data.fetchedAt || new Date().toISOString());
+            setLoadingMatches(false);
+            setRefreshingMatches(false);
+            return;
+          }
+        }
+        throw new Error('Fallback to Firestore');
+      } catch {
+        try {
+          const mQuery = query(
+            collection(db, 'tournaments', selectedTournamentId, 'matches'),
+            where('roundNumber', '==', selectedRound),
+            limit(300),
+          );
+          const snap = await getDocs(mQuery);
+          const list = snap.docs
+            .map((d) => ({
+              ...(d.data() as Omit<MatchRecord, 'id'>),
+              id: d.id,
+            }))
+            .sort((a, b) => a.boardNumber - b.boardNumber);
+          setInternalMatches(list);
+          setLastMatchesSyncAt(new Date().toISOString());
+        } catch (err) {
+          setLoadError(formatReadableError(err, 'Erro ao carregar resultados do Showroom.'));
+        } finally {
+          setLoadingMatches(false);
+          setRefreshingMatches(false);
+        }
+      }
+    },
+    [allowSelection, selectedTournamentId, selectedRound],
+  );
+
+  // Server-cached fetch + visibility-aware 20s polling (avoids per-spectator onSnapshot read amplification)
   useEffect(() => {
     if (!open || !allowSelection || !selectedTournamentId) {
       if (allowSelection) {
         setInternalMatches([]);
         setLoadingMatches(false);
+        setLastMatchesSyncAt(null);
       }
       return;
     }
 
-    setLoadingMatches(true);
-    setLoadError(null);
+    let cancelled = false;
+    void fetchPublicMatches(false, true);
 
-    const mQuery = query(
-      collection(db, 'tournaments', selectedTournamentId, 'matches'),
-      where('roundNumber', '==', selectedRound),
-      limit(300),
-    );
+    const shouldPollBoards = viewTab === 'BOARDS' || (isTvMode && tvAutoRotateTabs);
+    if (!shouldPollBoards) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
-    const unsubscribe = onSnapshot(
-      mQuery,
-      (snap) => {
-        const list = snap.docs
-          .map((d) => ({
-            ...(d.data() as Omit<MatchRecord, 'id'>),
-            id: d.id,
-          }))
-          .sort((a, b) => a.boardNumber - b.boardNumber);
-        setInternalMatches(list);
-        setLoadingMatches(false);
-      },
-      (err) => {
-        setLoadingMatches(false);
-        setLoadError(formatReadableError(err, 'Erro ao carregar resultados em tempo real.'));
-      },
-    );
+    const timer = window.setInterval(() => {
+      if (!cancelled && document.visibilityState === 'visible') {
+        void fetchPublicMatches(false, false);
+      }
+    }, 20000);
 
-    return () => unsubscribe();
-  }, [open, allowSelection, selectedTournamentId, selectedRound]);
+    const onVisibilityChange = () => {
+      if (!cancelled && document.visibilityState === 'visible') {
+        void fetchPublicMatches(false, false);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [open, allowSelection, selectedTournamentId, selectedRound, viewTab, isTvMode, tvAutoRotateTabs, fetchPublicMatches]);
+
+  const activeChessResultsUrl = allowSelection
+    ? selectedTournament?.chessResultsUrl
+    : externalChessResultsUrl;
   const activeMatches = allowSelection ? internalMatches : externalMatches || [];
   const activeTournamentName = allowSelection
     ? selectedTournament?.name || 'Torneio'
     : externalTournamentName || 'Torneio';
   const activeRoundNumber = allowSelection ? selectedRound : externalRoundNumber;
+
+  const fetchOfficialStandings = useCallback(
+    async (forceRefresh = false) => {
+      if (!activeChessResultsUrl) {
+        setOfficialStandings(null);
+        setOfficialStandingsError(null);
+        return;
+      }
+
+      setLoadingOfficialStandings(true);
+      setOfficialStandingsError(null);
+      try {
+        const response = await fetch('/api/chess-results/standings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: activeChessResultsUrl,
+            roundNumber: activeRoundNumber,
+            forceRefresh,
+          }),
+        });
+        const data = (await response.json()) as Partial<ImportedStandingsResponse> & {
+          error?: string;
+        };
+
+        if (!response.ok || !data.standings) {
+          setOfficialStandings(null);
+          setOfficialStandingsError(
+            data.error || 'Classificação oficial ainda não disponível no Chess-Results.',
+          );
+          return;
+        }
+
+        setOfficialStandings(data as ImportedStandingsResponse);
+        if (data.standings.length === 0) {
+          setOfficialStandingsError('Classificação oficial ainda não publicada no Chess-Results.');
+        }
+      } catch {
+        setOfficialStandings(null);
+        setOfficialStandingsError('Não foi possível consultar o Chess-Results no momento.');
+      } finally {
+        setLoadingOfficialStandings(false);
+      }
+    },
+    [activeChessResultsUrl, activeRoundNumber],
+  );
+
+  // Load official standings when switching to Standings or changing tournament/round
+  useEffect(() => {
+    const needsStandings = viewTab === 'STANDINGS' || (isTvMode && tvAutoRotateTabs);
+    if (!open || !needsStandings) return;
+
+    if (activeChessResultsUrl) {
+      void fetchOfficialStandings(false);
+    } else {
+      setOfficialStandings(null);
+      setOfficialStandingsError(null);
+    }
+  }, [open, viewTab, isTvMode, tvAutoRotateTabs, activeChessResultsUrl, activeRoundNumber, fetchOfficialStandings]);
 
   const metrics = useMemo(() => {
     const countable = activeMatches.filter((m) => !isNonPlayableMatch(m));
@@ -175,17 +349,117 @@ export function ShowroomModal({
     return playable.length > 0 ? playable : activeMatches;
   }, [activeMatches]);
 
+  const enterTvMode = useCallback(async () => {
+    setIsTvMode(true);
+    const el = containerRef.current;
+    if (el && typeof el.requestFullscreen === 'function') {
+      try {
+        await el.requestFullscreen();
+        nativeFullscreenRef.current = document.fullscreenElement === el;
+      } catch {
+        // Fallback to full-viewport CSS TV mode (e.g., inside restricted iframes)
+        nativeFullscreenRef.current = false;
+      }
+    }
+  }, []);
+
+  const exitTvMode = useCallback(async () => {
+    setIsTvMode(false);
+    nativeFullscreenRef.current = false;
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // Ignore if already exited
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      const el = containerRef.current;
+      const isNativeActive = Boolean(el && document.fullscreenElement === el);
+      if (nativeFullscreenRef.current && !isNativeActive) {
+        nativeFullscreenRef.current = false;
+        setIsTvMode(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    if (!open || !isTvMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        void exitTvMode();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, isTvMode, exitTvMode]);
+
+  useEffect(() => {
+    if (!open && isTvMode) {
+      setTvAutoRotateTabs(false);
+      void exitTvMode();
+    }
+  }, [open, isTvMode, exitTvMode]);
+
+  useEffect(() => {
+    if (!isTvMode && tvAutoRotateTabs) {
+      setTvAutoRotateTabs(false);
+    }
+  }, [isTvMode, tvAutoRotateTabs]);
+
   useEffect(() => {
     setCarouselIndex(0);
+    setStandingsPage(0);
   }, [open, selectedTournamentId, activeRoundNumber]);
 
   useEffect(() => {
-    if (!open || showroomSlides.length <= 1) return;
+    setStandingsPage(0);
+  }, [standingsSearch, isTvMode]);
+
+  useEffect(() => {
+    if (!open || isPaused || viewTab !== 'BOARDS' || showroomSlides.length <= 1) return;
     const timer = window.setInterval(() => {
       setCarouselIndex((prev) => (prev + 1) % showroomSlides.length);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [open, showroomSlides.length]);
+  }, [open, isPaused, viewTab, showroomSlides.length]);
+
+  const filteredOfficialRows = useMemo(() => {
+    const rows = officialStandings?.standings || [];
+    const term = standingsSearch.trim().toLowerCase();
+    if (!term || isTvMode) return rows;
+    return rows.filter((r) => r.name.toLowerCase().includes(term));
+  }, [officialStandings, standingsSearch, isTvMode]);
+
+  const activeStandingsTotal = filteredOfficialRows.length;
+  const tvPageSize = 10;
+  const totalStandingsPages = Math.max(1, Math.ceil(activeStandingsTotal / tvPageSize));
+  const safeStandingsPage = standingsPage % totalStandingsPages;
+
+  // TV Mode auto-pagination for Standings (every 7s)
+  useEffect(() => {
+    if (!open || !isTvMode || viewTab !== 'STANDINGS' || standingsPaused || totalStandingsPages <= 1) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setStandingsPage((prev) => (prev + 1) % totalStandingsPages);
+    }, 7000);
+    return () => window.clearInterval(timer);
+  }, [open, isTvMode, viewTab, standingsPaused, totalStandingsPages]);
+
+  // TV Mode optional auto-switch between Mesas and Classificação every 18s
+  useEffect(() => {
+    if (!open || !isTvMode || !tvAutoRotateTabs) return;
+    const timer = window.setInterval(() => {
+      setViewTab((prev) => (prev === 'BOARDS' ? 'STANDINGS' : 'BOARDS'));
+    }, 18000);
+    return () => window.clearInterval(timer);
+  }, [open, isTvMode, tvAutoRotateTabs]);
 
   if (!open) return null;
 
@@ -194,46 +468,179 @@ export function ShowroomModal({
   const currentSlide = totalSlides > 0 ? showroomSlides[safeIndex] : null;
   const slideOutcomes =
     currentSlide && !isNonPlayableMatch(currentSlide)
-      ? getPlayerOutcomes(currentSlide.submittedResult || currentSlide.chessResultsResult)
+      ? getPlayerOutcomes(currentSlide.submittedResult)
       : { white: null, black: null };
-  const slideScore = currentSlide
-    ? currentSlide.submittedResult || currentSlide.chessResultsResult || '×'
-    : '×';
+  const slideScore = currentSlide ? currentSlide.submittedResult || '×' : '×';
 
   const isLoading = allowSelection && (loadingTournaments || loadingMatches);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-3 sm:p-6">
-      <div className="max-w-7xl w-full max-h-[94vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-        {/* Modal Header */}
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3 bg-slate-50/80 dark:bg-slate-950/70">
-          <div className="flex items-center justify-between gap-4">
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center ${
+        isTvMode
+          ? 'bg-slate-950 p-0'
+          : 'bg-slate-950/75 backdrop-blur-xs p-3 sm:p-6'
+      }`}
+    >
+      <div
+        ref={containerRef}
+        className={
+          isTvMode
+            ? 'w-screen h-screen bg-slate-950 text-white flex flex-col overflow-hidden'
+            : 'max-w-7xl w-full max-h-[94vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden'
+        }
+      >
+        {/* Modal / TV Header */}
+        <div
+          className={
+            isTvMode
+              ? 'px-6 py-3.5 border-b border-slate-800/90 flex items-center justify-between gap-4 bg-slate-950 shrink-0'
+              : 'px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3 bg-slate-50/80 dark:bg-slate-950/70 shrink-0'
+          }
+        >
+          <div className="flex items-center justify-between gap-4 w-full">
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
-                <MonitorPlay className="w-5 h-5 text-[#0F1E36] dark:text-slate-100 shrink-0" />
-                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
+                {isTvMode ? (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    Ao vivo
+                  </span>
+                ) : (
+                  <MonitorPlay className="w-5 h-5 text-[#0F1E36] dark:text-slate-100 shrink-0" />
+                )}
+                <h2
+                  className={`font-display font-bold truncate ${
+                    isTvMode
+                      ? 'text-xl sm:text-2xl text-white'
+                      : 'text-lg text-slate-900 dark:text-slate-100'
+                  }`}
+                >
                   {activeTournamentName}
                 </h2>
-                <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-semibold bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900">
+                <span
+                  className={`px-2.5 py-0.5 rounded-md text-xs font-mono font-semibold ${
+                    isTvMode
+                      ? 'bg-slate-800 text-white border border-slate-700'
+                      : 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900'
+                  }`}
+                >
                   Rodada {activeRoundNumber}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Showroom ao vivo · {metrics.approved}/{metrics.total} mesas aprovadas ({metrics.completionPct}%)
+              <p
+                className={`text-xs mt-0.5 ${
+                  isTvMode ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {isTvMode ? 'Modo TV' : 'Showroom ao vivo'} · {metrics.approved}/{metrics.total} mesas aprovadas ({metrics.completionPct}%)
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fechar Showroom"
-              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+              {/* View Mode Switcher: Mesas & Placar vs Classificação */}
+              <div
+                role="tablist"
+                aria-label="Modo de exibição do Showroom"
+                className={`inline-flex items-center p-1 rounded-lg border ${
+                  isTvMode
+                    ? 'bg-slate-900 border-slate-700'
+                    : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewTab === 'BOARDS'}
+                  onClick={() => setViewTab('BOARDS')}
+                  className={`min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    viewTab === 'BOARDS'
+                      ? isTvMode
+                        ? 'bg-white text-slate-950'
+                        : 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
+                      : isTvMode
+                        ? 'text-slate-300 hover:text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <MonitorPlay className="w-3.5 h-3.5" />
+                  <span>Mesas</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewTab === 'STANDINGS'}
+                  onClick={() => setViewTab('STANDINGS')}
+                  className={`min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    viewTab === 'STANDINGS'
+                      ? isTvMode
+                        ? 'bg-white text-slate-950'
+                        : 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
+                      : isTvMode
+                        ? 'text-slate-300 hover:text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Trophy className="w-3.5 h-3.5" />
+                  <span>Classificação</span>
+                </button>
+              </div>
+
+              {isTvMode && (
+                <button
+                  type="button"
+                  onClick={() => setTvAutoRotateTabs((prev) => !prev)}
+                  title="Alternar automaticamente entre Mesas e Classificação a cada 18 segundos"
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                    tvAutoRotateTabs
+                      ? 'bg-emerald-600/25 border-emerald-500/60 text-emerald-200'
+                      : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                  }`}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${tvAutoRotateTabs ? 'animate-spin' : ''}`} style={tvAutoRotateTabs ? { animationDuration: '6s' } : undefined} />
+                  <span className="hidden md:inline">
+                    {tvAutoRotateTabs ? 'Alternando TV' : 'Alternar telas'}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void (isTvMode ? exitTvMode() : enterTvMode())}
+                title={isTvMode ? 'Sair do Modo TV (Esc)' : 'Abrir em Tela Cheia (Modo TV)'}
+                className={
+                  isTvMode
+                    ? 'min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 cursor-pointer'
+                    : 'min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer'
+                }
+              >
+                {isTvMode ? (
+                  <>
+                    <Minimize2 className="w-4 h-4" />
+                    <span className="hidden sm:inline">Sair do Modo TV</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="w-4 h-4" />
+                    <span className="hidden sm:inline">Modo TV</span>
+                  </>
+                )}
+              </button>
+
+              {!isTvMode && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Fechar Showroom"
+                  className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              )}
+            </div>
           </div>
 
-          {allowSelection && (
+          {allowSelection && !isTvMode && (
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-1">
               <div className="sm:col-span-8">
                 <label htmlFor="showroom-tournament" className="sr-only">
@@ -285,8 +692,272 @@ export function ShowroomModal({
         </div>
 
         {/* Scrollable Showroom Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
-          {loadError ? (
+        <div
+          className={`flex-1 overflow-y-auto space-y-6 ${
+            isTvMode ? 'p-6 lg:p-8 max-w-[1600px] w-full mx-auto' : 'p-4 sm:p-6'
+          }`}
+        >
+          {viewTab === 'STANDINGS' ? (
+            <div className="space-y-4">
+              {/* Official Standings Controls */}
+              <div
+                className={`flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-4 rounded-xl border ${
+                  isTvMode
+                    ? 'bg-slate-900/70 border-slate-800 text-slate-100'
+                    : 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                      isTvMode
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                        : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900'
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    Oficial · Chess-Results
+                  </span>
+
+                  {activeChessResultsUrl && !isTvMode && (
+                    <button
+                      type="button"
+                      disabled={loadingOfficialStandings}
+                      onClick={() => void fetchOfficialStandings(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${loadingOfficialStandings ? 'animate-spin' : ''}`}
+                      />
+                      Atualizar
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  {!isTvMode ? (
+                    activeChessResultsUrl && (
+                      <div className="relative w-full sm:w-64">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={standingsSearch}
+                          onChange={(e) => setStandingsSearch(e.target.value)}
+                          placeholder="Filtrar jogador..."
+                          className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    )
+                  ) : (
+                    totalStandingsPages > 1 && (
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-mono text-slate-400">
+                          {standingsPaused ? 'Pausado' : 'Página a cada 7s'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setStandingsPaused((p) => !p)}
+                          aria-label={standingsPaused ? 'Retomar paginação' : 'Pausar paginação'}
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                        >
+                          {standingsPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStandingsPage(
+                              (prev) => (prev - 1 + totalStandingsPages) % totalStandingsPages,
+                            )
+                          }
+                          aria-label="Página anterior"
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <span className="font-mono text-xs tabular-nums text-slate-200 min-w-[44px] text-center">
+                          {safeStandingsPage + 1}/{totalStandingsPages}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStandingsPage((prev) => (prev + 1) % totalStandingsPages)
+                          }
+                          aria-label="Próxima página"
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )
+                  )}
+                </div>
+              </div>
+
+              {!activeChessResultsUrl ? (
+                <div
+                  className={`py-14 px-6 text-center space-y-2 border border-dashed rounded-2xl ${
+                    isTvMode ? 'border-slate-800' : 'border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <Globe className="w-8 h-8 text-slate-400 mx-auto" />
+                  <p
+                    className={`font-display text-base font-semibold ${
+                      isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
+                    Torneio sem link do Chess-Results cadastrado
+                  </p>
+                  <p className="text-xs text-slate-400 max-w-md mx-auto">
+                    Cadastre a URL do torneio no Chess-Results para exibir aqui a classificação oficial com todos os critérios de desempate.
+                  </p>
+                </div>
+              ) : loadingOfficialStandings ? (
+                <div className="space-y-2.5">
+                  {[1, 2, 3, 4, 5, 6].map((n) => (
+                    <div
+                      key={n}
+                      className={`h-11 rounded-lg animate-pulse ${
+                        isTvMode ? 'bg-slate-800' : 'bg-slate-100 dark:bg-slate-800'
+                      }`}
+                    />
+                  ))}
+                </div>
+              ) : officialStandingsError || !officialStandings || activeStandingsTotal === 0 ? (
+                <div
+                  className={`py-14 px-6 text-center space-y-3 border border-dashed rounded-2xl ${
+                    isTvMode ? 'border-slate-800' : 'border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <Trophy className="w-8 h-8 text-slate-400 mx-auto" />
+                  <p
+                    className={`font-display text-base font-semibold ${
+                      isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
+                    {officialStandingsError || 'Classificação oficial ainda não publicada no Chess-Results'}
+                  </p>
+                  <p className="text-xs text-slate-400 max-w-md mx-auto">
+                    Assim que a atualização for enviada pelo Swiss-Manager para o Chess-Results, clique em Atualizar para exibir a classificação oficial.
+                  </p>
+                  {!isTvMode && (
+                    <button
+                      type="button"
+                      onClick={() => void fetchOfficialStandings(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0F1E36] text-white hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Tentar novamente
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div
+                  className={`rounded-2xl border overflow-hidden ${
+                    isTvMode
+                      ? 'bg-slate-900/70 border-slate-800'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr
+                          className={`border-b text-xs font-semibold uppercase tracking-wider ${
+                            isTvMode
+                              ? 'bg-slate-950/90 border-slate-800 text-slate-400'
+                              : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-500'
+                          }`}
+                        >
+                          <th className="py-3 px-4 w-16 text-center">Pos</th>
+                          <th className="py-3 px-4">Jogador</th>
+                          <th className="py-3 px-4 w-28 text-center">Pts</th>
+                        </tr>
+                      </thead>
+                      <tbody
+                        className={`divide-y ${
+                          isTvMode
+                            ? 'divide-slate-800/80'
+                            : 'divide-slate-200 dark:divide-slate-800'
+                        }`}
+                      >
+                        {(isTvMode
+                          ? filteredOfficialRows.slice(
+                              safeStandingsPage * tvPageSize,
+                              (safeStandingsPage + 1) * tvPageSize,
+                            )
+                          : filteredOfficialRows
+                        ).map((row) => {
+                          const podiumBadge =
+                            row.rank === 1
+                              ? 'bg-amber-400/20 text-amber-500 border-amber-400/50'
+                              : row.rank === 2
+                                ? 'bg-slate-300/25 text-slate-500 dark:text-slate-300 border-slate-400/50'
+                                : row.rank === 3
+                                  ? 'bg-orange-400/20 text-orange-500 border-orange-400/50'
+                                  : isTvMode
+                                    ? 'bg-slate-800 text-slate-300 border-slate-700'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+
+                          return (
+                            <tr
+                              key={`${row.rank}-${row.name}`}
+                              className={
+                                isTvMode
+                                  ? 'hover:bg-slate-800/40'
+                                  : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+                              }
+                            >
+                              <td className="py-3 px-4 text-center">
+                                <span
+                                  className={`inline-flex items-center justify-center min-w-[30px] h-7 px-1.5 rounded-md border font-mono font-bold text-xs tabular-nums ${podiumBadge}`}
+                                >
+                                  {row.rank}º
+                                </span>
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  {row.title && (
+                                    <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30">
+                                      {row.title}
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`font-semibold ${
+                                      isTvMode
+                                        ? 'text-base sm:text-lg text-white'
+                                        : 'text-sm text-slate-900 dark:text-slate-100'
+                                    }`}
+                                  >
+                                    {row.name}
+                                  </span>
+                                  {row.federation && (
+                                    <span className="font-mono text-[11px] text-slate-400">
+                                      {row.federation}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-center">
+                                <span
+                                  className={`inline-flex items-center justify-center min-w-[44px] px-2.5 py-1 rounded-md font-mono font-extrabold tabular-nums ${
+                                    isTvMode
+                                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-base'
+                                      : 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-sm'
+                                  }`}
+                                >
+                                  {row.points}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : loadError ? (
             <div className="flex items-start gap-2.5 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{loadError}</span>
@@ -314,11 +985,19 @@ export function ShowroomModal({
             <>
               {/* Football-Broadcast Style Scoreboard Carousel (5s auto-advance) */}
               {currentSlide && (
-                <div className="rounded-2xl bg-slate-950 text-white border border-slate-800 p-4 sm:p-6 shadow-lg overflow-hidden">
+                <div
+                  className={`rounded-2xl text-white border border-slate-800 shadow-lg overflow-hidden ${
+                    isTvMode ? 'bg-slate-900/70 p-6 sm:p-8' : 'bg-slate-950 p-4 sm:p-6'
+                  }`}
+                >
                   {/* Top Scoreboard Bar */}
                   <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-800">
                     <div className="flex items-center gap-2.5">
-                      <span className="px-2.5 py-1 rounded-md bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 font-mono text-xs font-bold tracking-wider">
+                      <span
+                        className={`px-2.5 py-1 rounded-md bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 font-mono font-bold tracking-wider ${
+                          isTvMode ? 'text-sm' : 'text-xs'
+                        }`}
+                      >
                         MESA {String(currentSlide.boardNumber).padStart(2, '0')}
                       </span>
                       <span className="text-xs text-slate-300 font-medium">
@@ -328,8 +1007,19 @@ export function ShowroomModal({
 
                     <div className="flex items-center gap-2">
                       <span className="text-[11px] font-mono text-slate-400 hidden sm:inline">
-                        Atualiza a cada 5s
+                        {isPaused ? 'Pausado' : 'Atualiza a cada 5s'}
                       </span>
+                      {totalSlides > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setIsPaused((p) => !p)}
+                          aria-label={isPaused ? 'Retomar carrossel' : 'Pausar carrossel'}
+                          title={isPaused ? 'Retomar rotação automática' : 'Pausar rotação automática'}
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                        >
+                          {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -357,7 +1047,7 @@ export function ShowroomModal({
                   </div>
 
                   {/* Animated Football Scoreboard Row (Smooth Slow Fade) */}
-                  <div className="relative pt-5">
+                  <div className={`relative ${isTvMode ? 'pt-7 pb-2' : 'pt-5'}`}>
                     <AnimatePresence mode="wait" initial={false}>
                       <motion.div
                         key={currentSlide.id}
@@ -372,7 +1062,10 @@ export function ShowroomModal({
                       >
                         {/* White Player */}
                         <div className="md:col-span-4 flex items-center gap-3 min-w-0">
-                          <ChessPawnIcon pieceColor="white" className="w-8 h-8 shrink-0" />
+                          <ChessPawnIcon
+                            pieceColor="white"
+                            className={isTvMode ? 'w-10 h-10 shrink-0' : 'w-8 h-8 shrink-0'}
+                          />
                           <div className="min-w-0 flex flex-col items-start gap-1.5">
                             <div className="flex flex-wrap items-baseline gap-2">
                               {currentSlide.whiteTitle && (
@@ -380,7 +1073,11 @@ export function ShowroomModal({
                                   {currentSlide.whiteTitle}
                                 </span>
                               )}
-                              <span className="font-display text-lg sm:text-2xl font-bold text-white leading-tight break-words">
+                              <span
+                                className={`font-display font-bold text-white leading-tight break-words ${
+                                  isTvMode ? 'text-2xl sm:text-3xl' : 'text-lg sm:text-2xl'
+                                }`}
+                              >
                                 {currentSlide.whitePlayerName}
                               </span>
                             </div>
@@ -399,8 +1096,16 @@ export function ShowroomModal({
 
                         {/* Center Scoreboard Box */}
                         <div className="md:col-span-3 flex flex-col items-center justify-center">
-                          <div className="px-6 py-3 rounded-xl bg-slate-900 border-2 border-slate-700 text-center min-w-[148px]">
-                            <div className="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums tracking-tight text-white leading-none">
+                          <div
+                            className={`rounded-xl bg-slate-900 border-2 border-slate-700 text-center ${
+                              isTvMode ? 'px-8 py-4 min-w-[176px]' : 'px-6 py-3 min-w-[148px]'
+                            }`}
+                          >
+                            <div
+                              className={`font-mono font-extrabold tabular-nums tracking-tight text-white leading-none ${
+                                isTvMode ? 'text-4xl sm:text-5xl' : 'text-3xl sm:text-4xl'
+                              }`}
+                            >
                               {slideScore}
                             </div>
                             <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mt-1.5">
@@ -415,7 +1120,10 @@ export function ShowroomModal({
 
                         {/* Black Player */}
                         <div className="md:col-span-4 flex items-center md:flex-row-reverse gap-3 min-w-0">
-                          <ChessPawnIcon pieceColor="black" className="w-8 h-8 shrink-0" />
+                          <ChessPawnIcon
+                            pieceColor="black"
+                            className={isTvMode ? 'w-10 h-10 shrink-0' : 'w-8 h-8 shrink-0'}
+                          />
                           <div className="min-w-0 flex flex-col items-start md:items-end md:text-right gap-1.5">
                             <div className="flex flex-wrap items-baseline md:justify-end gap-2">
                               {currentSlide.blackTitle && (
@@ -423,7 +1131,11 @@ export function ShowroomModal({
                                   {currentSlide.blackTitle}
                                 </span>
                               )}
-                              <span className="font-display text-lg sm:text-2xl font-bold text-white leading-tight break-words">
+                              <span
+                                className={`font-display font-bold text-white leading-tight break-words ${
+                                  isTvMode ? 'text-2xl sm:text-3xl' : 'text-lg sm:text-2xl'
+                                }`}
+                              >
                                 {currentSlide.blackPlayerName}
                               </span>
                             </div>
@@ -444,7 +1156,7 @@ export function ShowroomModal({
                   </div>
 
                   {/* Smooth 5s Auto-Advance Progress Indicator */}
-                  {totalSlides > 1 && (
+                  {totalSlides > 1 && !isPaused && (
                     <div className="mt-5 h-0.5 w-full bg-slate-800/80 rounded-full overflow-hidden">
                       <motion.div
                         key={`${currentSlide.id}-${safeIndex}`}
@@ -461,58 +1173,144 @@ export function ShowroomModal({
 
               {/* Legend + Full Board Map for Selected Tournament & Round */}
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-300">
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-3 text-xs ${
+                    isTvMode ? 'text-slate-300' : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
                   <div className="flex flex-wrap items-center gap-4">
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3.5 h-3.5 rounded border-2 border-slate-400 dark:border-slate-500 bg-white dark:bg-slate-900 inline-block" />
+                      <span
+                        className={`w-3.5 h-3.5 rounded border-2 inline-block ${
+                          isTvMode
+                            ? 'border-slate-600 bg-slate-900'
+                            : 'border-slate-400 dark:border-slate-500 bg-white dark:bg-slate-900'
+                        }`}
+                      />
                       Falta resultado
                     </span>
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3.5 h-3.5 rounded border-2 border-amber-500 bg-amber-100 dark:bg-amber-950/60 inline-block" />
+                      <span
+                        className={`w-3.5 h-3.5 rounded border-2 border-amber-500 inline-block ${
+                          isTvMode ? 'bg-amber-950/60' : 'bg-amber-100 dark:bg-amber-950/60'
+                        }`}
+                      />
                       Aguardando conferência
                     </span>
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3.5 h-3.5 rounded border-2 border-emerald-500 bg-emerald-100 dark:bg-emerald-950/60 inline-block" />
+                      <span
+                        className={`w-3.5 h-3.5 rounded border-2 border-emerald-500 inline-block ${
+                          isTvMode ? 'bg-emerald-950/60' : 'bg-emerald-100 dark:bg-emerald-950/60'
+                        }`}
+                      />
                       Aprovado
                     </span>
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3.5 h-3.5 rounded border-2 border-red-500 bg-red-100 dark:bg-red-950/60 inline-block" />
+                      <span
+                        className={`w-3.5 h-3.5 rounded border-2 border-red-500 inline-block ${
+                          isTvMode ? 'bg-red-950/60' : 'bg-red-100 dark:bg-red-950/60'
+                        }`}
+                      />
                       Rejeitado
                     </span>
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3.5 h-3.5 rounded border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 inline-block" />
+                      <span
+                        className={`w-3.5 h-3.5 rounded border-2 border-dashed inline-block ${
+                          isTvMode
+                            ? 'border-slate-700 bg-slate-950'
+                            : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950'
+                        }`}
+                      />
                       BYE / Automática
                     </span>
                   </div>
-                  <span className="text-[11px] text-slate-400">
-                    Clique em uma mesa para destacá-la no placar
-                  </span>
+                  {!isTvMode && (
+                    <div className="flex items-center gap-2.5 ml-auto">
+                      {allowSelection && (
+                        <>
+                          {lastMatchesSyncAt && (
+                            <span className="text-[11px] font-mono text-slate-400">
+                              Atualizado às{' '}
+                              {new Date(lastMatchesSyncAt).toLocaleTimeString('pt-BR', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit',
+                              })}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            disabled={loadingMatches || refreshingMatches}
+                            onClick={() => void fetchPublicMatches(true, false)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
+                          >
+                            <RefreshCw
+                              className={`w-3 h-3 ${
+                                loadingMatches || refreshingMatches ? 'animate-spin' : ''
+                              }`}
+                            />
+                            Atualizar
+                          </button>
+                        </>
+                      )}
+                      <span className="text-[11px] text-slate-400 hidden sm:inline">
+                        Clique em uma mesa para destacá-la no placar
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-3">
+                <div
+                  className={`grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-3 ${
+                    isTvMode ? '2xl:grid-cols-12' : ''
+                  }`}
+                >
                   {activeMatches.map((m) => {
                     const nonPlayable = isNonPlayableMatch(m);
                     const isFeatured = currentSlide?.id === m.id;
-                    let tileStyle =
-                      'border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100';
+                    let tileStyle = isTvMode
+                      ? 'border-slate-700 bg-slate-900/90 text-slate-100'
+                      : 'border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100';
                     let icon = <CircleDashed className="w-3.5 h-3.5 text-slate-400" />;
 
                     if (nonPlayable) {
-                      tileStyle =
-                        'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/50 text-slate-400 dark:text-slate-500 opacity-75';
+                      tileStyle = isTvMode
+                        ? 'border-dashed border-slate-800 bg-slate-950/70 text-slate-500 opacity-75'
+                        : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/50 text-slate-400 dark:text-slate-500 opacity-75';
                       icon = <MinusCircle className="w-3.5 h-3.5 text-slate-400" />;
                     } else if (m.status === 'APROVADO') {
-                      tileStyle =
-                        'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100';
-                      icon = <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />;
+                      tileStyle = isTvMode
+                        ? 'border-emerald-500/80 bg-emerald-950/60 text-emerald-100'
+                        : 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100';
+                      icon = (
+                        <CheckCircle2
+                          className={`w-3.5 h-3.5 ${
+                            isTvMode ? 'text-emerald-400' : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        />
+                      );
                     } else if (m.status === 'AGUARDANDO_CONFERENCIA') {
-                      tileStyle =
-                        'border-amber-500 bg-amber-50/80 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100';
-                      icon = <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />;
+                      tileStyle = isTvMode
+                        ? 'border-amber-500/80 bg-amber-950/60 text-amber-100'
+                        : 'border-amber-500 bg-amber-50/80 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100';
+                      icon = (
+                        <Clock
+                          className={`w-3.5 h-3.5 ${
+                            isTvMode ? 'text-amber-400' : 'text-amber-600 dark:text-amber-400'
+                          }`}
+                        />
+                      );
                     } else if (m.status === 'REJEITADO') {
-                      tileStyle =
-                        'border-red-500 bg-red-50/80 dark:bg-red-950/40 text-red-950 dark:text-red-100';
-                      icon = <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />;
+                      tileStyle = isTvMode
+                        ? 'border-red-500/80 bg-red-950/60 text-red-100'
+                        : 'border-red-500 bg-red-50/80 dark:bg-red-950/40 text-red-950 dark:text-red-100';
+                      icon = (
+                        <AlertTriangle
+                          className={`w-3.5 h-3.5 ${
+                            isTvMode ? 'text-red-400' : 'text-red-600 dark:text-red-400'
+                          }`}
+                        />
+                      );
                     }
 
                     const slideIdx = showroomSlides.findIndex((s) => s.id === m.id);
@@ -527,7 +1325,9 @@ export function ShowroomModal({
                         title={`Mesa ${String(m.boardNumber).padStart(2, '0')}: ${m.whitePlayerName} × ${m.blackPlayerName}`}
                         className={`aspect-square min-h-[86px] rounded-xl border-2 p-2.5 flex flex-col justify-between text-left transition-all duration-500 ease-out cursor-pointer ${tileStyle} ${
                           isFeatured
-                            ? 'ring-2 ring-offset-2 ring-[#0F1E36] dark:ring-white dark:ring-offset-slate-900 scale-[1.03]'
+                            ? isTvMode
+                              ? 'ring-2 ring-offset-2 ring-white ring-offset-slate-950 scale-[1.03]'
+                              : 'ring-2 ring-offset-2 ring-[#0F1E36] dark:ring-white dark:ring-offset-slate-900 scale-[1.03]'
                             : 'hover:-translate-y-0.5'
                         }`}
                       >

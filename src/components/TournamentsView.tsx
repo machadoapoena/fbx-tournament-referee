@@ -30,11 +30,11 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTournamentData } from '../context/TournamentDataContext';
 import { parsePlayersFromExcel } from '../lib/excelParser';
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 import {
-  type ArbiterRecord,
   type ImportedRoundLink,
   type ImportedTournamentResponse,
   type ImportSource,
@@ -79,13 +79,17 @@ const EMPTY_FORM: TournamentFormState = {
 };
 
 export function TournamentsView() {
-  const { user, profile, authReady } = useAuth();
+  const { user, profile } = useAuth();
   const isAdmin = profile?.role === 'ADMINISTRADOR';
-
-  const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
-  const [arbiters, setArbiters] = useState<ArbiterRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const {
+    tournaments,
+    setTournaments,
+    loadingTournaments: loading,
+    tournamentsError: loadError,
+    refreshTournaments,
+    arbiters,
+    refreshArbiters,
+  } = useTournamentData();
 
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -113,46 +117,11 @@ export function TournamentsView() {
   const excelInputRef = useRef<HTMLInputElement | null>(null);
 
   const fetchData = useCallback(async () => {
-    if (!authReady || !user) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const tQuery = query(collection(db, 'tournaments'), orderBy('createdAt', 'desc'), limit(100));
-      const tSnap = await getDocs(tQuery);
-      setTournaments(
-        tSnap.docs.map((d) => ({
-          ...(d.data() as Omit<TournamentRecord, 'id'>),
-          id: d.id,
-        })),
-      );
-
-      if (isAdmin) {
-        const aQuery = query(collection(db, 'arbiters'), orderBy('fullName', 'asc'), limit(200));
-        const aSnap = await getDocs(aQuery);
-        setArbiters(
-          aSnap.docs.map((d) => ({
-            ...(d.data() as Omit<ArbiterRecord, 'id'>),
-            id: d.id,
-          })),
-        );
-      }
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.LIST, 'tournaments');
-      } catch (wrapped) {
-        setLoadError(formatReadableError(wrapped, 'Erro ao carregar torneios cadastrados.'));
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [authReady, user, isAdmin]);
-
-  useEffect(() => {
-    void fetchData();
-  }, [fetchData]);
+    await Promise.all([
+      refreshTournaments(),
+      isAdmin ? refreshArbiters() : Promise.resolve([]),
+    ]);
+  }, [refreshTournaments, refreshArbiters, isAdmin]);
 
   const chiefArbiterOptions = useMemo(() => {
     return arbiters.filter(

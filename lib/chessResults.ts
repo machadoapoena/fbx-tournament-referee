@@ -64,6 +64,34 @@ export interface ImportedPairingsData {
   fetchedAt: string;
 }
 
+export interface ImportedStandingTiebreak {
+  label: string;
+  value: string;
+}
+
+export interface ImportedStandingRow {
+  rank: number;
+  startNumber: number;
+  title: string;
+  name: string;
+  federation: string;
+  rating: number;
+  points: string;
+  pointsNum: number;
+  tiebreaks: ImportedStandingTiebreak[];
+}
+
+export interface ImportedStandingsData {
+  tournamentName: string;
+  roundNumber: number;
+  heading: string;
+  chessResultsUrl: string;
+  tiebreakLabels: string[];
+  standings: ImportedStandingRow[];
+  cached: boolean;
+  fetchedAt: string;
+}
+
 export interface ApiHandlerResult<T = unknown> {
   status: number;
   body: T;
@@ -71,6 +99,7 @@ export interface ApiHandlerResult<T = unknown> {
 
 const importCache = new Map<string, { expiresAt: number; data: Omit<ImportedTournamentData, 'cached'> }>();
 const pairingsCache = new Map<string, { expiresAt: number; data: Omit<ImportedPairingsData, 'cached'> }>();
+const standingsCache = new Map<string, { expiresAt: number; data: Omit<ImportedStandingsData, 'cached'> }>();
 
 function normalizeSpaces(value: string): string {
   return value.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
@@ -558,5 +587,230 @@ export async function handleChessResultsPairings(body: Record<string, unknown>):
     };
   } finally {
     clearTimeout(timeoutId);
+  }
+}
+
+function parsePointsNumber(raw: string): number {
+  const normalized = raw.replace(/½/g, '.5').replace(/,/g, '.').replace(/[^\d.]/g, '');
+  const val = parseFloat(normalized);
+  return Number.isFinite(val) ? val : 0;
+}
+
+function extractStandingsFromPage($: cheerio.CheerioAPI): {
+  tournamentTitle: string;
+  heading: string;
+  tiebreakLabels: string[];
+  standings: ImportedStandingRow[];
+} {
+  const tournamentTitle = normalizeSpaces($('h2').first().text());
+  const heading = normalizeSpaces($('h3').first().text());
+  const mainTable = $('table.CRs1').first();
+
+  if (mainTable.length === 0) {
+    return { tournamentTitle, heading, tiebreakLabels: [], standings: [] };
+  }
+
+  const rows = mainTable.find('tr');
+  if (rows.length < 2) {
+    return { tournamentTitle, heading, tiebreakLabels: [], standings: [] };
+  }
+
+  const rawHeaders = $(rows[0])
+    .children('th, td')
+    .map((_, cell) => normalizeSpaces($(cell).text()))
+    .get();
+  const headersLower = rawHeaders.map((h) => h.toLowerCase());
+
+  const idxRank = headersLower.findIndex(
+    (h) => h === 'rk.' || h === 'rk' || h === 'pos.' || h === 'pos' || h === 'rg.' || h === 'col.' || h === 'place' || h === 'platz',
+  );
+  const idxSno = headersLower.findIndex(
+    (h) => h === 'sno' || h === 'no.' || h === 'nr' || h === 'snr' || h === 'stnr',
+  );
+  const idxName = headersLower.findIndex(
+    (h) => h === 'name' || h === 'nome' || h === 'spieler' || h === 'jugador',
+  );
+  const idxFed = headersLower.findIndex((h) => h === 'fed' || h === 'land');
+  const idxRtg = headersLower.findIndex(
+    (h) => h === 'rtg' || h === 'rtgi' || h === 'elo' || h === 'fide rtg',
+  );
+  const idxPts = headersLower.findIndex(
+    (h) => h === 'pts.' || h === 'pts' || h === 'pt.' || h === 'pkt' || h === 'pontos' || h === 'p.',
+  );
+
+  if (idxName < 0 || idxPts < 0) {
+    return { tournamentTitle, heading, tiebreakLabels: [], standings: [] };
+  }
+
+  const idxTitle = idxName > 0 && headersLower[idxName - 1] === '' ? idxName - 1 : -1;
+
+  // Columns after Pts. are tiebreaks (cap at 5 so TV/table layout remains scannable)
+  const tiebreakIndices: Array<{ index: number; label: string }> = [];
+  for (let i = idxPts + 1; i < rawHeaders.length && tiebreakIndices.length < 5; i += 1) {
+    const label = rawHeaders[i];
+    if (!label) continue;
+    tiebreakIndices.push({ index: i, label });
+  }
+
+  const standings: ImportedStandingRow[] = [];
+
+  rows.slice(1).each((rowIndex, tr) => {
+    const cols = $(tr)
+      .children('td, th')
+      .map((_, cell) => normalizeSpaces($(cell).text()))
+      .get();
+    if (cols.length <= idxPts) return;
+
+    const name = (cols[idxName] || '').slice(0, 160);
+    if (!name) return;
+
+    const rank = idxRank >= 0 ? parseInteger(cols[idxRank] || '') || rowIndex + 1 : rowIndex + 1;
+    const startNumber = idxSno >= 0 ? parseInteger(cols[idxSno] || '') : 0;
+    const title = idxTitle >= 0 ? (cols[idxTitle] || '').slice(0, 16) : '';
+    const federation = idxFed >= 0 ? (cols[idxFed] || '').slice(0, 10) : '';
+    const rating = idxRtg >= 0 ? Math.min(4000, parseInteger(cols[idxRtg] || '')) : 0;
+    const rawPts = cols[idxPts] || '0';
+    const points = rawPts.replace(/0\.5/g, '½').replace(/,5/g, ',5').slice(0, 16);
+    const pointsNum = parsePointsNumber(rawPts);
+
+    const tiebreaks: ImportedStandingTiebreak[] = tiebreakIndices.map(({ index, label }) => ({
+      label,
+      value: (cols[index] || '—').slice(0, 24),
+    }));
+
+    standings.push({
+      rank,
+      startNumber,
+      title,
+      name,
+      federation,
+      rating,
+      points,
+      pointsNum,
+      tiebreaks,
+    });
+  });
+
+  return {
+    tournamentTitle,
+    heading,
+    tiebreakLabels: tiebreakIndices.map((t) => t.label),
+    standings,
+  };
+}
+
+export async function handleChessResultsStandings(body: Record<string, unknown>): Promise<ApiHandlerResult> {
+  const rawUrl = typeof body.url === 'string' ? body.url : '';
+  const requestedRound =
+    typeof body.roundNumber === 'number' && Number.isFinite(body.roundNumber)
+      ? Math.max(1, Math.min(50, Math.round(body.roundNumber)))
+      : undefined;
+  const bypassCache = Boolean(body.forceRefresh);
+
+  let normalized: { canonicalUrl: string; fetchUrl: string };
+  try {
+    normalized = validateAndNormalizeChessResultsUrl(rawUrl);
+  } catch (err) {
+    return {
+      status: 400,
+      body: {
+        error: err instanceof Error ? err.message : 'URL do Chess-Results inválida.',
+      },
+    };
+  }
+
+  const roundTarget = requestedRound ?? 1;
+  const cacheKey = `${normalized.canonicalUrl}#rd=${roundTarget}`;
+
+  const cachedEntry = standingsCache.get(cacheKey);
+  if (!bypassCache && cachedEntry && cachedEntry.expiresAt > Date.now()) {
+    return { status: 200, body: { ...cachedEntry.data, cached: true } };
+  }
+
+  const fetchStandingsPage = async (art: '4' | '1', rd?: number) => {
+    const urlObj = new URL(normalized.canonicalUrl);
+    urlObj.searchParams.set('art', art);
+    if (rd !== undefined) {
+      urlObj.searchParams.set('rd', String(rd));
+    }
+    urlObj.searchParams.set('turdet', 'YES');
+    urlObj.searchParams.set('zeilen', '99999');
+    const targetUrl = urlObj.toString();
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const response = await fetch(targetUrl, {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; ChessArbiter/1.0)',
+          'Accept': 'text/html,application/xhtml+xml',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+        },
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const html = await response.text();
+      const $ = cheerio.load(html);
+      return {
+        targetUrl,
+        ...extractStandingsFromPage($),
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  };
+
+  try {
+    let result = await fetchStandingsPage('4', roundTarget);
+
+    // If roundTarget standings aren't published yet (e.g., round in progress), fallback to current overview art=1
+    if (result.standings.length === 0) {
+      result = await fetchStandingsPage('1');
+    }
+
+    if (!result.tournamentTitle || /not found|ungültig|error/i.test(result.tournamentTitle)) {
+      return {
+        status: 422,
+        body: {
+          error: 'Não foi possível localizar a classificação deste torneio no Chess-Results.',
+        },
+      };
+    }
+
+    const payload: Omit<ImportedStandingsData, 'cached'> = {
+      tournamentName: result.tournamentTitle,
+      roundNumber: roundTarget,
+      heading: result.heading || `Classificação · Rodada ${roundTarget}`,
+      chessResultsUrl: result.targetUrl,
+      tiebreakLabels: result.tiebreakLabels,
+      standings: result.standings,
+      fetchedAt: new Date().toISOString(),
+    };
+
+    if (standingsCache.size >= 50) {
+      const oldestKey = standingsCache.keys().next().value;
+      if (oldestKey) standingsCache.delete(oldestKey);
+    }
+    standingsCache.set(cacheKey, {
+      expiresAt: Date.now() + CACHE_TTL_MS,
+      data: payload,
+    });
+
+    return { status: 200, body: { ...payload, cached: false } };
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.name === 'AbortError';
+    return {
+      status: isTimeout ? 504 : 502,
+      body: {
+        error: isTimeout
+          ? 'Tempo limite excedido ao consultar classificação no Chess-Results (9s).'
+          : err instanceof Error
+            ? `Falha ao consultar Chess-Results: ${err.message}`
+            : 'Falha de comunicação com o Chess-Results.',
+      },
+    };
   }
 }

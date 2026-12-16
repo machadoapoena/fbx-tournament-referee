@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { PWAInstallButton } from './PWAInstallButton';
 import { ShowroomModal } from './ShowroomModal';
 
 function translateAuthError(error: unknown): { message: string; showProviderGuide?: boolean } {
@@ -553,6 +554,7 @@ export function LoginView() {
             <p className="text-xs text-slate-500 dark:text-slate-400 text-center leading-relaxed">
               Acompanhe resultados e o mapa de mesas ao vivo sem precisar fazer login.
             </p>
+            <PWAInstallButton fullWidth />
           </div>
 
           <p className="text-xs text-slate-500 dark:text-slate-400 text-center leading-relaxed">

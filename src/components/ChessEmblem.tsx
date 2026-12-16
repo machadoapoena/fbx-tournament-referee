@@ -63,3 +63,38 @@ export function ChessPawnIcon({
   );
 }
 
+export function ChessBoardIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect
+        x="2"
+        y="2"
+        width="20"
+        height="20"
+        rx="2.5"
+        className="fill-white dark:fill-slate-900 stroke-slate-700 dark:stroke-slate-300"
+        strokeWidth="1.6"
+      />
+      {/* Row 0 */}
+      <rect x="7.5" y="3" width="4.5" height="4.5" className="fill-slate-800 dark:fill-slate-200" />
+      <rect x="16.5" y="3" width="4.5" height="4.5" className="fill-slate-800 dark:fill-slate-200" />
+      {/* Row 1 */}
+      <rect x="3" y="7.5" width="4.5" height="4.5" className="fill-slate-800 dark:fill-slate-200" />
+      <rect x="12" y="7.5" width="4.5" height="4.5" className="fill-slate-800 dark:fill-slate-200" />
+      {/* Row 2 */}
+      <rect x="7.5" y="12" width="4.5" height="4.5" className="fill-slate-800 dark:fill-slate-200" />
+      <rect x="16.5" y="12" width="4.5" height="4.5" className="fill-slate-800 dark:fill-slate-200" />
+      {/* Row 3 */}
+      <rect x="3" y="16.5" width="4.5" height="4.5" className="fill-slate-800 dark:fill-slate-200" />
+      <rect x="12" y="16.5" width="4.5" height="4.5" className="fill-slate-800 dark:fill-slate-200" />
+    </svg>
+  );
+}
+
+

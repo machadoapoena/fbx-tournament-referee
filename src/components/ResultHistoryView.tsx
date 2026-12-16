@@ -11,12 +11,12 @@ import {
 import { AlertCircle, CheckCircle2, Download, History, Search, Trash2, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
+import { useTournamentData } from '../context/TournamentDataContext';
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 import {
   ROLE_LABELS,
   type ResultHistoryRecord,
-  type TournamentRecord,
 } from '../types/chessArbiter';
 
 function formatDateTime(ts: unknown): string {
@@ -35,10 +35,10 @@ function formatDateTime(ts: unknown): string {
 
 export function ResultHistoryView() {
   const { user, profile, authReady } = useAuth();
+  const { tournaments } = useTournamentData();
   const canView =
     profile?.role === 'ADMINISTRADOR' || profile?.role === 'ARBITRO_PRINCIPAL';
 
-  const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
   const [selectedTournamentId, setSelectedTournamentId] = useState('');
   const [records, setRecords] = useState<ResultHistoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,32 +50,10 @@ export function ResultHistoryView() {
   const [searchTerm, setSearchTerm] = useState('');
 
   useEffect(() => {
-    if (!authReady || !user || !canView) {
-      setLoading(false);
-      return;
+    if (tournaments.length > 0 && !selectedTournamentId) {
+      setSelectedTournamentId(tournaments[0].id);
     }
-    let cancelled = false;
-    getDocs(query(collection(db, 'tournaments'), orderBy('createdAt', 'desc'), limit(100)))
-      .then((snap) => {
-        if (cancelled) return;
-        const list = snap.docs.map((d) => ({
-          ...(d.data() as Omit<TournamentRecord, 'id'>),
-          id: d.id,
-        }));
-        setTournaments(list);
-        if (list.length > 0 && !selectedTournamentId) {
-          setSelectedTournamentId(list[0].id);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setErrorMsg(formatReadableError(err, 'Erro ao carregar torneios.'));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, user, canView]);
+  }, [tournaments, selectedTournamentId]);
 
   useEffect(() => {
     if (!authReady || !user || !canView || !selectedTournamentId) {

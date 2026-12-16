@@ -15,25 +15,28 @@ import {
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   FileSpreadsheet,
+  FileText,
+  Printer,
   RefreshCw,
   Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTournamentData } from '../context/TournamentDataContext';
 import { parsePairingsFromExcel } from '../lib/excelParser';
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
+import { exportMatchSlipsPdf, exportPairingsWallSheetPdf } from '../lib/printPdf';
 import {
   MATCH_STATUS_LABELS,
   ROLE_LABELS,
-  type ArbiterRecord,
   type ImportedPairing,
   type ImportedPairingsResponse,
   type ImportedRoundLink,
   type MatchRecord,
   type PlayerRecord,
-  type TournamentRecord,
 } from '../types/chessArbiter';
 
 function normalizeNameForMatch(name: string): string {
@@ -50,15 +53,22 @@ export function RoundSyncAndBoardsView() {
   const { user, profile, authReady } = useAuth();
   const canManage =
     profile?.role === 'ADMINISTRADOR' || profile?.role === 'ARBITRO_PRINCIPAL';
+  const {
+    tournaments,
+    arbiters: allArbiters,
+    loadingTournaments,
+    loadingArbiters,
+    tournamentsError,
+    arbitersError,
+  } = useTournamentData();
+  const arbiters = useMemo(() => allArbiters.filter((a) => a.active), [allArbiters]);
+  const loadingInitial = loadingTournaments || loadingArbiters;
 
-  const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
-  const [arbiters, setArbiters] = useState<ArbiterRecord[]>([]);
   const [selectedTournamentId, setSelectedTournamentId] = useState('');
   const [selectedRound, setSelectedRound] = useState(1);
 
-  const [players, setPlayers] = useState<PlayerRecord[]>([]);
+  const playersCacheRef = useRef<Map<string, PlayerRecord[]>>(new Map());
   const [matches, setMatches] = useState<MatchRecord[]>([]);
-  const [loadingInitial, setLoadingInitial] = useState(true);
   const [matchesLoading, setMatchesLoading] = useState(false);
 
   // Sync Preview State
@@ -80,105 +90,77 @@ export function RoundSyncAndBoardsView() {
     text: string;
   } | null>(null);
 
+  const [printMenuOpen, setPrintMenuOpen] = useState(false);
+  const printMenuRef = useRef<HTMLDivElement | null>(null);
   const excelInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!printMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (printMenuRef.current && !printMenuRef.current.contains(e.target as Node)) {
+        setPrintMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPrintMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [printMenuOpen]);
 
   const selectedTournament = useMemo(
     () => tournaments.find((t) => t.id === selectedTournamentId) || null,
     [tournaments, selectedTournamentId],
   );
 
-  // Load tournaments & active arbiters
+  // Select default tournament once shared list is available
   useEffect(() => {
-    if (!authReady || !user || !canManage) {
-      setLoadingInitial(false);
-      return;
+    if (tournaments.length > 0 && !selectedTournamentId) {
+      const preferred = tournaments.find((t) => t.status === 'EM_ANDAMENTO') || tournaments[0];
+      setSelectedTournamentId(preferred.id);
     }
+  }, [tournaments, selectedTournamentId]);
 
-    let cancelled = false;
-    async function loadBootData() {
-      setLoadingInitial(true);
-      try {
-        const tSnap = await getDocs(
-          query(collection(db, 'tournaments'), orderBy('createdAt', 'desc'), limit(100)),
-        );
-        const tList = tSnap.docs.map((d) => ({
-          ...(d.data() as Omit<TournamentRecord, 'id'>),
-          id: d.id,
-        }));
-
-        let aList: ArbiterRecord[] = [];
-        if (profile?.role === 'ADMINISTRADOR') {
-          const aSnap = await getDocs(
-            query(collection(db, 'arbiters'), orderBy('fullName', 'asc'), limit(200)),
-          );
-          aList = aSnap.docs
-            .map((d) => ({
-              ...(d.data() as Omit<ArbiterRecord, 'id'>),
-              id: d.id,
-            }))
-            .filter((a) => a.active);
-        }
-
-        if (!cancelled) {
-          setTournaments(tList);
-          setArbiters(aList);
-          if (tList.length > 0 && !selectedTournamentId) {
-            setSelectedTournamentId(tList[0].id);
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setFeedback({
-            type: 'error',
-            text: formatReadableError(err, 'Erro ao carregar torneios e árbitros.'),
-          });
-        }
-      } finally {
-        if (!cancelled) setLoadingInitial(false);
-      }
-    }
-
-    void loadBootData();
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, user, canManage, profile?.role]);
-
-  // Load tournament players once when tournament changes
   useEffect(() => {
-    if (!authReady || !user || !selectedTournamentId) {
-      setPlayers([]);
-      return;
+    const errText = tournamentsError || arbitersError;
+    if (errText) {
+      setFeedback({ type: 'error', text: errText });
     }
+  }, [tournamentsError, arbitersError]);
 
-    let cancelled = false;
-    getDocs(
-      query(
-        collection(db, 'tournaments', selectedTournamentId, 'players'),
-        orderBy('startNumber', 'asc'),
-        limit(500),
-      ),
-    )
-      .then((snap) => {
-        if (!cancelled) {
-          setPlayers(
-            snap.docs.map((d) => ({
-              ...(d.data() as Omit<PlayerRecord, 'id'>),
-              id: d.id,
-            })),
-          );
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setPlayers([]);
-      });
-
+  // Reset preview when switching tournaments (players are lazy-loaded only on sync)
+  useEffect(() => {
     setPreviewPairings(null);
     setDiscoveredRounds([]);
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, user, selectedTournamentId]);
+  }, [selectedTournamentId]);
+
+  const ensurePlayersLoaded = useCallback(async (tournamentId: string): Promise<PlayerRecord[]> => {
+    if (!tournamentId) return [];
+    const cached = playersCacheRef.current.get(tournamentId);
+    if (cached) return cached;
+
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'tournaments', tournamentId, 'players'),
+          orderBy('startNumber', 'asc'),
+          limit(500),
+        ),
+      );
+      const list = snap.docs.map((d) => ({
+        ...(d.data() as Omit<PlayerRecord, 'id'>),
+        id: d.id,
+      }));
+      playersCacheRef.current.set(tournamentId, list);
+      return list;
+    } catch {
+      return [];
+    }
+  }, []);
 
   // Real-time listener on matches for selected tournament & round
   useEffect(() => {
@@ -243,6 +225,7 @@ export function RoundSyncAndBoardsView() {
 
     setFetchingPairings(true);
     setFeedback(null);
+    void ensurePlayersLoaded(selectedTournament.id);
 
     try {
       const response = await fetch('/api/chess-results/pairings', {
@@ -299,6 +282,9 @@ export function RoundSyncAndBoardsView() {
     if (!file) return;
 
     setFeedback(null);
+    if (selectedTournamentId) {
+      void ensurePlayersLoaded(selectedTournamentId);
+    }
     try {
       const pairings = await parsePairingsFromExcel(file);
       setPreviewPairings(pairings);
@@ -313,16 +299,16 @@ export function RoundSyncAndBoardsView() {
   };
 
   const resolvePlayerMatch = useCallback(
-    (startNumber: number, name: string) => {
+    (playerList: PlayerRecord[], startNumber: number, name: string) => {
       if (startNumber > 0) {
-        const byStart = players.find((p) => p.startNumber === startNumber);
+        const byStart = playerList.find((p) => p.startNumber === startNumber);
         if (byStart) return byStart;
       }
       const norm = normalizeNameForMatch(name);
       if (!norm || norm === 'bye') return undefined;
-      return players.find((p) => normalizeNameForMatch(p.name) === norm);
+      return playerList.find((p) => normalizeNameForMatch(p.name) === norm);
     },
-    [players],
+    [],
   );
 
   const handleConfirmSync = async () => {
@@ -334,6 +320,7 @@ export function RoundSyncAndBoardsView() {
     setFeedback(null);
 
     try {
+      const tournamentPlayers = await ensurePlayersLoaded(selectedTournament.id);
       const existingById = new Map(matches.map((m) => [m.id, m]));
       let inserted = 0;
       let updated = 0;
@@ -350,8 +337,16 @@ export function RoundSyncAndBoardsView() {
         const matchId = `r${selectedRound}_b${pairing.boardNumber}`;
         const existing = existingById.get(matchId);
 
-        const whitePlayer = resolvePlayerMatch(pairing.whiteStartNumber, pairing.whiteName);
-        const blackPlayer = resolvePlayerMatch(pairing.blackStartNumber, pairing.blackName);
+        const whitePlayer = resolvePlayerMatch(
+          tournamentPlayers,
+          pairing.whiteStartNumber,
+          pairing.whiteName,
+        );
+        const blackPlayer = resolvePlayerMatch(
+          tournamentPlayers,
+          pairing.blackStartNumber,
+          pairing.blackName,
+        );
 
         const whiteFields = {
           ...(whitePlayer?.id ? { whitePlayerId: whitePlayer.id } : {}),
@@ -612,6 +607,52 @@ export function RoundSyncAndBoardsView() {
     }
   };
 
+  const handlePrintPairings = () => {
+    setPrintMenuOpen(false);
+    if (matches.length === 0) return;
+    const { count } = exportPairingsWallSheetPdf({
+      tournament: selectedTournament,
+      roundNumber: selectedRound,
+      matches,
+    });
+    setFeedback({
+      type: 'success',
+      text: `Folha de emparceiramento da Rodada ${selectedRound} gerada em PDF (${count} mesa(s)).`,
+    });
+  };
+
+  const handlePrintMatchSlips = (onlySelectedRange = false) => {
+    setPrintMenuOpen(false);
+    if (matches.length === 0) return;
+    const minB = Math.min(rangeStart, rangeEnd);
+    const maxB = Math.max(rangeStart, rangeEnd);
+    const targetMatches = onlySelectedRange
+      ? matches.filter((m) => m.boardNumber >= minB && m.boardNumber <= maxB)
+      : matches;
+
+    const { count } = exportMatchSlipsPdf({
+      tournament: selectedTournament,
+      roundNumber: selectedRound,
+      matches: targetMatches,
+      rangeSuffix: onlySelectedRange ? `mesas_${minB}_a_${maxB}` : undefined,
+    });
+
+    if (count === 0) {
+      setFeedback({
+        type: 'warning',
+        text: 'Nenhuma partida jogável encontrada para gerar súmulas (mesas apenas com BYE são ignoradas).',
+      });
+      return;
+    }
+
+    setFeedback({
+      type: 'success',
+      text: onlySelectedRange
+        ? `Súmulas em PDF geradas para ${count} mesa(s) no intervalo ${minB} a ${maxB}.`
+        : `Súmulas em PDF geradas para ${count} mesa(s) da Rodada ${selectedRound} (4 por folha A4).`,
+    });
+  };
+
   if (!canManage) {
     return (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 max-w-2xl">
@@ -833,7 +874,7 @@ export function RoundSyncAndBoardsView() {
       )}
 
       {/* Range Distribution Bar (§8) */}
-      {matches.length > 0 && profile?.role === 'ADMINISTRADOR' && (
+      {matches.length > 0 && canManage && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-slate-500" />
@@ -896,10 +937,72 @@ export function RoundSyncAndBoardsView() {
 
       {/* Matches List for Board Assignment */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
             Mesas da Rodada {selectedRound} ({matches.length})
           </h2>
+
+          {matches.length > 0 && (
+            <div ref={printMenuRef} className="relative">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={printMenuOpen}
+                onClick={() => setPrintMenuOpen((prev) => !prev)}
+                className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg cursor-pointer transition-colors"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Imprimir emparceiramento / súmulas</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    printMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {printMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Opções de impressão em PDF"
+                  className="absolute right-0 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg p-1.5 z-30"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={handlePrintPairings}
+                    className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
+                  >
+                    <FileText className="w-4 h-4 text-[#0F1E36] dark:text-slate-300 shrink-0" />
+                    <span>Folha de Emparceiramento (Mural PDF)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handlePrintMatchSlips(false)}
+                    className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
+                  >
+                    <Printer className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>Súmulas de Todas as Mesas (PDF)</span>
+                  </button>
+                  {(Math.min(rangeStart, rangeEnd) > 1 ||
+                    Math.max(rangeStart, rangeEnd) < matches[matches.length - 1].boardNumber) && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => handlePrintMatchSlips(true)}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
+                    >
+                      <Printer className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span>
+                        Súmulas Mesas {Math.min(rangeStart, rangeEnd)} a{' '}
+                        {Math.max(rangeStart, rangeEnd)} (PDF)
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {matchesLoading ? (
@@ -960,7 +1063,7 @@ export function RoundSyncAndBoardsView() {
                       ) : null}
                     </td>
                     <td className="py-3 px-4">
-                      {profile?.role === 'ADMINISTRADOR' ? (
+                      {canManage ? (
                         <select
                           value={m.assignedArbiterId || ''}
                           onChange={(e) => void handleAssignSingleBoard(m, e.target.value)}

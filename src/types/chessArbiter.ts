@@ -141,6 +141,34 @@ export interface ImportedPairingsResponse {
   fetchedAt: string;
 }
 
+export interface ImportedStandingTiebreak {
+  label: string;
+  value: string;
+}
+
+export interface ImportedStandingRow {
+  rank: number;
+  startNumber: number;
+  title: string;
+  name: string;
+  federation: string;
+  rating: number;
+  points: string;
+  pointsNum: number;
+  tiebreaks: ImportedStandingTiebreak[];
+}
+
+export interface ImportedStandingsResponse {
+  tournamentName: string;
+  roundNumber: number;
+  heading: string;
+  chessResultsUrl: string;
+  tiebreakLabels: string[];
+  standings: ImportedStandingRow[];
+  cached: boolean;
+  fetchedAt: string;
+}
+
 export interface RoundRecord {
   id: string;
   tournamentId: string;
@@ -181,6 +209,7 @@ export interface MatchRecord {
   approvedByName?: string;
   approvedAt?: unknown;
   rejectionReason?: string;
+  incidentNote?: string;
   assignedArbiterId?: string;
   assignedArbiterUid?: string;
   assignedArbiterName?: string;

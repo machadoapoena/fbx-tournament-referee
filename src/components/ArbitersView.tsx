@@ -8,10 +8,6 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -29,8 +25,9 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTournamentData } from '../context/TournamentDataContext';
 import { db, getSecondaryAuth } from '../lib/firebase';
-import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
+import { formatReadableError } from '../lib/firestoreErrors';
 import {
   ARBITER_TITLES,
   ROLE_LABELS,
@@ -67,12 +64,15 @@ const EMPTY_FORM: ArbiterFormState = {
 };
 
 export function ArbitersView() {
-  const { user, profile, authReady } = useAuth();
+  const { user, profile } = useAuth();
   const isAdmin = profile?.role === 'ADMINISTRADOR';
-
-  const [arbiters, setArbiters] = useState<ArbiterRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const {
+    arbiters,
+    setArbiters,
+    loadingArbiters: loading,
+    arbitersError: loadError,
+    refreshArbiters: fetchArbiters,
+  } = useTournamentData();
 
   const [roleFilter, setRoleFilter] = useState<'ALL' | UserRole>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
@@ -84,36 +84,6 @@ export function ArbitersView() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-  const fetchArbiters = useCallback(async () => {
-    if (!authReady || !user || !isAdmin) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const q = query(collection(db, 'arbiters'), orderBy('fullName', 'asc'), limit(200));
-      const snap = await getDocs(q);
-      const list = snap.docs.map((d) => ({
-        ...(d.data() as Omit<ArbiterRecord, 'id'>),
-        id: d.id,
-      }));
-      setArbiters(list);
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.LIST, 'arbiters');
-      } catch (wrapped) {
-        setLoadError(formatReadableError(wrapped, 'Erro ao carregar a lista de árbitros.'));
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [authReady, user, isAdmin]);
-
-  useEffect(() => {
-    void fetchArbiters();
-  }, [fetchArbiters]);
 
   const metrics = useMemo(() => {
     const total = arbiters.length;

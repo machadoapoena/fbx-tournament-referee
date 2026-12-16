@@ -16,6 +16,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { ROLE_LABELS } from '../types/chessArbiter';
 import { ChessEmblem } from './ChessEmblem';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type ActiveTab =
   | 'tournaments'
@@ -25,9 +26,16 @@ export type ActiveTab =
   | 'history'
   | 'arbiters';
 
+export interface NavBadge {
+  count: number;
+  tone: 'amber' | 'red';
+  title: string;
+}
+
 interface AppShellProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
+  navBadges?: Partial<Record<ActiveTab, NavBadge>>;
   children: React.ReactNode;
 }
 
@@ -40,7 +48,7 @@ const TAB_TITLES: Record<ActiveTab, string> = {
   arbiters: 'Cadastro de Árbitros',
 };
 
-export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
+export function AppShell({ activeTab, onSelectTab, navBadges, children }: AppShellProps) {
   const { profile, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -116,19 +124,34 @@ export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
             .map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
+              const badge = navBadges?.[item.id];
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => handleNavClick(item.id)}
-                  className={`w-full min-h-[42px] flex items-center gap-3 px-3.5 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`w-full min-h-[42px] flex items-center justify-between gap-2 px-3.5 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {badge && badge.count > 0 && (
+                    <span
+                      title={badge.title}
+                      className={`inline-flex items-center justify-center min-w-[22px] px-1.5 py-0.5 rounded-md font-mono text-[11px] font-bold tabular-nums shrink-0 ${
+                        badge.tone === 'red'
+                          ? 'bg-red-600 text-white'
+                          : 'bg-amber-500 text-slate-950'
+                      }`}
+                    >
+                      {badge.count}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -187,19 +210,34 @@ export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
                 .map((item) => {
                   const Icon = item.icon;
                   const active = activeTab === item.id;
+                  const badge = navBadges?.[item.id];
                   return (
                     <button
                       key={item.id}
                       type="button"
                       onClick={() => handleNavClick(item.id)}
-                      className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                      className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
                         active
                           ? 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900'
                           : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span>{item.label}</span>
+                      <span className="flex items-center gap-3 min-w-0">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {badge && badge.count > 0 && (
+                        <span
+                          title={badge.title}
+                          className={`inline-flex items-center justify-center min-w-[22px] px-1.5 py-0.5 rounded-md font-mono text-[11px] font-bold tabular-nums shrink-0 ${
+                            badge.tone === 'red'
+                              ? 'bg-red-600 text-white'
+                              : 'bg-amber-500 text-slate-950'
+                          }`}
+                        >
+                          {badge.count}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -250,7 +288,8 @@ export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton compact />
             <button
               type="button"
               onClick={toggleTheme}

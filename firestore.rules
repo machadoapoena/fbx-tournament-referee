@@ -157,7 +157,7 @@ service cloud.firestore {
           'whitePlayerId', 'whitePlayerName', 'whiteTitle', 'whiteFideId', 'whiteRating',
           'blackPlayerId', 'blackPlayerName', 'blackTitle', 'blackFideId', 'blackRating',
           'chessResultsResult', 'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
-          'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason',
+          'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason', 'incidentNote',
           'assignedArbiterId', 'assignedArbiterUid', 'assignedArbiterName',
           'createdAt', 'updatedAt'
         ])
@@ -185,6 +185,7 @@ service cloud.firestore {
         && (!('approvedByName' in data) || (data.approvedByName is string && data.approvedByName.size() <= 120))
         && (!('approvedAt' in data) || data.approvedAt is timestamp)
         && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
+        && (!('incidentNote' in data) || (data.incidentNote is string && data.incidentNote.size() <= 300))
         && (!('assignedArbiterId' in data) || (data.assignedArbiterId is string && data.assignedArbiterId.size() <= 128))
         && (!('assignedArbiterUid' in data) || (data.assignedArbiterUid is string && data.assignedArbiterUid.size() <= 128))
         && (!('assignedArbiterName' in data) || (data.assignedArbiterName is string && data.assignedArbiterName.size() <= 120))
@@ -272,8 +273,8 @@ service cloud.firestore {
 
     // Collection: arbiters
     match /arbiters/{arbiterId} {
-      allow get: if isVerified() && isValidId(arbiterId) && (isAdmin() || resource.data.email == request.auth.token.email);
-      allow list: if isVerified() && (isAdmin() || resource.data.email == request.auth.token.email);
+      allow get: if isVerified() && isValidId(arbiterId) && (isAdmin() || isChiefArbiterUser() || resource.data.email == request.auth.token.email);
+      allow list: if isVerified() && (isAdmin() || isChiefArbiterUser() || resource.data.email == request.auth.token.email);
 
       allow create: if isAdmin()
         && isValidId(arbiterId)
@@ -331,12 +332,10 @@ service cloud.firestore {
       match /players/{playerId} {
         allow get: if isActiveUser()
           && isValidId(tournamentId)
-          && isValidId(playerId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+          && isValidId(playerId);
 
         allow list: if isActiveUser()
-          && isValidId(tournamentId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+          && isValidId(tournamentId);
 
         allow create: if isAdmin()
           && isValidId(tournamentId)
@@ -365,12 +364,10 @@ service cloud.firestore {
       match /rounds/{roundId} {
         allow get: if isActiveUser()
           && isValidId(tournamentId)
-          && isValidId(roundId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+          && isValidId(roundId);
 
         allow list: if isActiveUser()
-          && isValidId(tournamentId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+          && isValidId(tournamentId);
 
         allow create: if (isAdmin() || isChiefArbiterUser())
           && isValidId(tournamentId)
@@ -400,11 +397,9 @@ service cloud.firestore {
       // Subcollection: matches (public read for Showroom live scoreboard; writes strictly Arbiters/Admin)
       match /matches/{matchId} {
         allow get: if isValidId(tournamentId)
-          && isValidId(matchId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+          && isValidId(matchId);
 
-        allow list: if isValidId(tournamentId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+        allow list: if isValidId(tournamentId);
 
         allow create: if (isAdmin() || isChiefArbiterUser())
           && isValidId(tournamentId)
@@ -434,7 +429,7 @@ service cloud.firestore {
                 'whitePlayerId', 'whitePlayerName', 'whiteTitle', 'whiteFideId', 'whiteRating',
                 'blackPlayerId', 'blackPlayerName', 'blackTitle', 'blackFideId', 'blackRating',
                 'chessResultsResult', 'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
-                'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason',
+                'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason', 'incidentNote',
                 'assignedArbiterId', 'assignedArbiterUid', 'assignedArbiterName', 'updatedAt'
               ])
             )
@@ -448,7 +443,17 @@ service cloud.firestore {
               && incoming().submittedAt == request.time
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
-                'status', 'rejectionReason', 'updatedAt'
+                'status', 'rejectionReason', 'incidentNote', 'updatedAt'
+              ])
+            )
+            ||
+            // Tier 2b: Auxiliary Arbiter assigned to this board can add or update incidentNote on non-approved boards
+            (
+              existing().assignedArbiterUid == request.auth.uid
+              && existing().status != 'APROVADO'
+              && incoming().status == existing().status
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'incidentNote', 'updatedAt'
               ])
             )
           );
@@ -460,12 +465,10 @@ service cloud.firestore {
       match /result_history/{historyId} {
         allow get: if (isAdmin() || isChiefArbiterUser())
           && isValidId(tournamentId)
-          && isValidId(historyId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+          && isValidId(historyId);
 
         allow list: if (isAdmin() || isChiefArbiterUser())
-          && isValidId(tournamentId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+          && isValidId(tournamentId);
 
         allow create: if isActiveUser()
           && isValidId(tournamentId)

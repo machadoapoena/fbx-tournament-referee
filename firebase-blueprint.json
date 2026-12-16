@@ -135,6 +135,7 @@
         "approvedByName": { "type": "string", "maxLength": 120 },
         "approvedAt": { "type": "string", "format": "date-time" },
         "rejectionReason": { "type": "string", "maxLength": 300 },
+        "incidentNote": { "type": "string", "maxLength": 300 },
         "assignedArbiterId": { "type": "string", "maxLength": 128 },
         "assignedArbiterUid": { "type": "string", "maxLength": 128 },
         "assignedArbiterName": { "type": "string", "maxLength": 120 },

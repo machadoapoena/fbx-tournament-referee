@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   doc,
-  getDocs,
   limit,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   where,
@@ -17,12 +15,14 @@ import {
   CheckCircle2,
   CircleDashed,
   Clock,
+  FileText,
   Lock,
   Search,
   Send,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTournamentData } from '../context/TournamentDataContext';
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 import {
@@ -31,9 +31,8 @@ import {
   SPECIAL_RESULT_OPTIONS,
   type MatchRecord,
   type MatchStatus,
-  type TournamentRecord,
 } from '../types/chessArbiter';
-import { ChessPawnIcon } from './ChessEmblem';
+import { ChessBoardIcon, ChessPawnIcon } from './ChessEmblem';
 
 export function isNonPlayableMatch(match: MatchRecord): boolean {
   const white = (match.whitePlayerName || '').trim().toLowerCase();
@@ -109,7 +108,13 @@ export function getPlayerOutcomes(result?: string | null): {
   return { white: null, black: null };
 }
 
-export function PlayerOutcomeTag({ outcome }: { outcome: PlayerOutcome }) {
+export function PlayerOutcomeTag({
+  outcome,
+  compact = false,
+}: {
+  outcome: PlayerOutcome;
+  compact?: boolean;
+}) {
   const styles: Record<PlayerOutcome, string> = {
     VITORIA: 'bg-green-600 border-green-600 text-white',
     DERROTA: 'bg-red-600 border-red-600 text-white',
@@ -122,11 +127,23 @@ export function PlayerOutcomeTag({ outcome }: { outcome: PlayerOutcome }) {
     EMPATE: 'Empate',
   };
 
+  const shortLabels: Record<PlayerOutcome, string> = {
+    VITORIA: 'V',
+    DERROTA: 'D',
+    EMPATE: 'E',
+  };
+
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 text-[11px] font-semibold leading-tight rounded border ${styles[outcome]}`}
+      title={labels[outcome]}
+      aria-label={labels[outcome]}
+      className={
+        compact
+          ? `inline-flex items-center justify-center w-5 h-5 text-[11px] font-bold leading-none rounded border shrink-0 ${styles[outcome]}`
+          : `inline-flex items-center px-2 py-0.5 text-[11px] font-semibold leading-tight rounded border ${styles[outcome]}`
+      }
     >
-      {labels[outcome]}
+      {compact ? shortLabels[outcome] : labels[outcome]}
     </span>
   );
 }
@@ -178,13 +195,36 @@ function MatchStatusIcon({ status }: { status: MatchStatus }) {
   );
 }
 
-export function ArbiterBoardsView() {
+interface ArbiterBoardsViewProps {
+  activeTournamentId?: string;
+  onSelectTournamentId?: (id: string) => void;
+  onRejectedCountChange?: (count: number) => void;
+}
+
+export function ArbiterBoardsView({
+  activeTournamentId,
+  onSelectTournamentId,
+  onRejectedCountChange,
+}: ArbiterBoardsViewProps = {}) {
   const { user, profile, authReady } = useAuth();
   const isAuxiliary = profile?.role === 'ARBITRO_AUXILIAR';
 
-  const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
-  const [selectedTournamentId, setSelectedTournamentId] = useState('');
+  const { tournaments, tournamentsError } = useTournamentData();
+  const [selectedTournamentId, setSelectedTournamentId] = useState(activeTournamentId || '');
   const [selectedRound, setSelectedRound] = useState(1);
+  const onRejectedCountChangeRef = useRef(onRejectedCountChange);
+  onRejectedCountChangeRef.current = onRejectedCountChange;
+
+  useEffect(() => {
+    if (activeTournamentId && activeTournamentId !== selectedTournamentId) {
+      setSelectedTournamentId(activeTournamentId);
+    }
+  }, [activeTournamentId, selectedTournamentId]);
+
+  const handleTournamentChange = (id: string) => {
+    setSelectedTournamentId(id);
+    onSelectTournamentId?.(id);
+  };
 
   const [matches, setMatches] = useState<MatchRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -197,6 +237,13 @@ export function ArbiterBoardsView() {
     result: string;
   } | null>(null);
   const [submittingMatchId, setSubmittingMatchId] = useState<string | null>(null);
+  const [editingIncidentMatchId, setEditingIncidentMatchId] = useState<string | null>(null);
+  const [incidentDraft, setIncidentDraft] = useState('');
+  const [savingIncidentId, setSavingIncidentId] = useState<string | null>(null);
+  const [newlyChangedMap, setNewlyChangedMap] = useState<
+    Record<string, 'REJEITADO' | 'APROVADO'>
+  >({});
+  const prevBoardStatusRef = useRef<Map<string, MatchStatus> | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const selectedTournament = useMemo(
@@ -206,33 +253,18 @@ export function ArbiterBoardsView() {
 
   useEffect(() => {
     if (!authReady || !user) return;
-    let cancelled = false;
-    getDocs(query(collection(db, 'tournaments'), orderBy('createdAt', 'desc'), limit(100)))
-      .then((snap) => {
-        if (cancelled) return;
-        const list = snap.docs.map((d) => ({
-          ...(d.data() as Omit<TournamentRecord, 'id'>),
-          id: d.id,
-        }));
-        setTournaments(list);
-        if (list.length > 0 && !selectedTournamentId) {
-          const activeOne = list.find((t) => t.status === 'EM_ANDAMENTO') || list[0];
-          setSelectedTournamentId(activeOne.id);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setFeedback({
-            type: 'error',
-            text: formatReadableError(err, 'Erro ao carregar torneios.'),
-          });
-        }
-      });
+    if (tournaments.length > 0 && !selectedTournamentId) {
+      const activeOne = tournaments.find((t) => t.status === 'EM_ANDAMENTO') || tournaments[0];
+      setSelectedTournamentId(activeOne.id);
+      onSelectTournamentId?.(activeOne.id);
+    }
+  }, [authReady, user, tournaments, selectedTournamentId, onSelectTournamentId]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, user]);
+  useEffect(() => {
+    if (tournamentsError) {
+      setFeedback({ type: 'error', text: tournamentsError });
+    }
+  }, [tournamentsError]);
 
   // Real-time listener strictly scoped by role
   useEffect(() => {
@@ -243,6 +275,8 @@ export function ArbiterBoardsView() {
     }
 
     setLoading(true);
+    setNewlyChangedMap({});
+    prevBoardStatusRef.current = null;
     const path = `tournaments/${selectedTournamentId}/matches`;
     const q = isAuxiliary
       ? query(
@@ -259,13 +293,55 @@ export function ArbiterBoardsView() {
     const unsubscribe = onSnapshot(
       q,
       (snap) => {
-        const list = snap.docs
-          .map((d) => ({
-            ...(d.data() as Omit<MatchRecord, 'id'>),
-            id: d.id,
-          }))
+        const allDocs = snap.docs.map((d) => ({
+          ...(d.data() as Omit<MatchRecord, 'id'>),
+          id: d.id,
+        }));
+        const rejectedCount = allDocs.filter(
+          (m) => !isNonPlayableMatch(m) && m.status === 'REJEITADO',
+        ).length;
+        onRejectedCountChangeRef.current?.(rejectedCount);
+
+        const list = allDocs
           .filter((m) => m.roundNumber === selectedRound)
           .sort((a, b) => a.boardNumber - b.boardNumber);
+
+        const prevMap = prevBoardStatusRef.current;
+        const nextMap = new Map<string, MatchStatus>();
+        for (const m of list) {
+          nextMap.set(m.id, m.status);
+        }
+
+        if (prevMap !== null) {
+          const updates: Record<string, 'REJEITADO' | 'APROVADO'> = {};
+          const clearIds: string[] = [];
+
+          for (const m of list) {
+            if (isNonPlayableMatch(m)) continue;
+            const prevStatus = prevMap.get(m.id);
+            if (prevStatus !== m.status) {
+              if (m.status === 'REJEITADO') {
+                updates[m.id] = 'REJEITADO';
+              } else if (m.status === 'APROVADO') {
+                updates[m.id] = 'APROVADO';
+              } else if (m.status === 'AGUARDANDO_CONFERENCIA') {
+                clearIds.push(m.id);
+              }
+            }
+          }
+
+          if (Object.keys(updates).length > 0 || clearIds.length > 0) {
+            setNewlyChangedMap((curr) => {
+              const next = { ...curr, ...updates };
+              for (const id of clearIds) {
+                delete next[id];
+              }
+              return next;
+            });
+          }
+        }
+
+        prevBoardStatusRef.current = nextMap;
         setMatches(list);
         setLoading(false);
       },
@@ -382,6 +458,80 @@ export function ArbiterBoardsView() {
         text: `Mesa ${String(match.boardNumber).padStart(2, '0')}: resultado ${result} enviado para conferência.`,
       });
     } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: formatReadableError(err, 'Erro ao enviar resultado.'),
+      });
+    } finally {
+      setSubmittingMatchId(null);
+    }
+  };
+
+  const INCIDENT_PRESETS = [
+    'Atraso',
+    'Celular tocou',
+    'Lance ilegal',
+    'Ajuste de relógio',
+    'WO / Ausência',
+  ] as const;
+
+  const handleSaveIncident = async (match: MatchRecord, rawNote: string) => {
+    if (!user || !profile || !selectedTournamentId) return;
+
+    if (isAuxiliary && match.status === 'APROVADO') {
+      setFeedback({
+        type: 'error',
+        text: 'Esta mesa já foi aprovada e não pode mais ser editada por você.',
+      });
+      setEditingIncidentMatchId(null);
+      return;
+    }
+
+    const cleanNote = rawNote.trim().slice(0, 300);
+    setSavingIncidentId(match.id);
+    setFeedback(null);
+
+    try {
+      const batch = writeBatch(db);
+      const matchRef = doc(db, 'tournaments', selectedTournamentId, 'matches', match.id);
+      const historyRef = doc(
+        collection(db, 'tournaments', selectedTournamentId, 'result_history'),
+      );
+
+      batch.update(matchRef, {
+        incidentNote: cleanNote,
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(historyRef, {
+        tournamentId: selectedTournamentId,
+        roundNumber: match.roundNumber,
+        boardNumber: match.boardNumber,
+        matchId: match.id,
+        previousResult: match.submittedResult || '—',
+        newResult: match.submittedResult || '—',
+        previousStatus: match.status,
+        newStatus: match.status,
+        changedBy: user.uid,
+        changedByName: profile.displayName.slice(0, 120),
+        changedByRole: profile.role,
+        reason: (cleanNote
+          ? `Ocorrência: ${cleanNote}`
+          : 'Ocorrência removida da mesa'
+        ).slice(0, 300),
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      setEditingIncidentMatchId(null);
+      setIncidentDraft('');
+      setFeedback({
+        type: 'success',
+        text: cleanNote
+          ? `Mesa ${String(match.boardNumber).padStart(2, '0')}: ocorrência registrada.`
+          : `Mesa ${String(match.boardNumber).padStart(2, '0')}: ocorrência removida.`,
+      });
+    } catch (err) {
       try {
         handleFirestoreError(
           err,
@@ -391,11 +541,11 @@ export function ArbiterBoardsView() {
       } catch (wrapped) {
         setFeedback({
           type: 'error',
-          text: formatReadableError(wrapped, 'Não foi possível enviar o resultado desta mesa.'),
+          text: formatReadableError(wrapped, 'Não foi possível salvar a ocorrência desta mesa.'),
         });
       }
     } finally {
-      setSubmittingMatchId(null);
+      setSavingIncidentId(null);
     }
   };
 
@@ -418,7 +568,7 @@ export function ArbiterBoardsView() {
           <div className="sm:col-span-8">
             <select
               value={selectedTournamentId}
-              onChange={(e) => setSelectedTournamentId(e.target.value)}
+              onChange={(e) => handleTournamentChange(e.target.value)}
               className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
             >
               {tournaments.length === 0 && <option value="">Nenhum torneio disponível</option>}
@@ -555,6 +705,58 @@ export function ArbiterBoardsView() {
         </div>
       </div>
 
+      {/* Live Update Badges Summary */}
+      {Object.keys(newlyChangedMap).length > 0 && (() => {
+        const entries = Object.values(newlyChangedMap);
+        const newRejected = entries.filter((s) => s === 'REJEITADO').length;
+        const newApproved = entries.filter((s) => s === 'APROVADO').length;
+        return (
+          <div
+            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 py-3 rounded-xl border text-xs ${
+              newRejected > 0
+                ? 'bg-red-50/90 dark:bg-red-950/40 border-red-300 dark:border-red-800 text-red-900 dark:text-red-100'
+                : 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-semibold uppercase tracking-wide text-[11px] shrink-0 ${
+                  newRejected > 0 ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                Novidade
+              </span>
+              <span className="font-medium">
+                {newRejected > 0 && newApproved > 0
+                  ? `${newRejected} rejeição(ões) e ${newApproved} aprovação(ões) atualizadas agora.`
+                  : newRejected > 0
+                    ? `${newRejected} mesa(s) rejeitada(s) pelo Árbitro Principal solicitando correção.`
+                    : `${newApproved} mesa(s) aprovada(s) pelo Árbitro Principal agora.`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {newRejected > 0 && statusFilter !== 'REJEITADO' && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('REJEITADO')}
+                  className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer transition-colors"
+                >
+                  Ver rejeitadas
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setNewlyChangedMap({})}
+                className="px-2.5 py-1 rounded-md border border-current/25 hover:bg-black/5 dark:hover:bg-white/10 font-medium cursor-pointer transition-colors"
+              >
+                Marcar como visto
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Match Cards */}
       {loading ? (
         <div className="space-y-4">
@@ -588,25 +790,41 @@ export function ArbiterBoardsView() {
             const selectedOption =
               pendingConfirm?.matchId === match.id ? pendingConfirm.result : null;
             const isSubmitting = submittingMatchId === match.id;
-            const effectiveResult =
-              selectedOption || match.submittedResult || (!nonPlayable ? match.chessResultsResult : '');
+            const effectiveResult = selectedOption || match.submittedResult || '';
             const outcomes = nonPlayable
               ? { white: null, black: null }
               : getPlayerOutcomes(effectiveResult);
 
+            const newlyChanged = newlyChangedMap[match.id];
+
             return (
               <div
                 key={match.id}
-                className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2.5 ${
-                  nonPlayable ? 'opacity-75' : ''
-                }`}
+                className={`bg-white dark:bg-slate-900 border rounded-xl p-3.5 space-y-2.5 ${
+                  newlyChanged === 'REJEITADO'
+                    ? 'border-red-400 dark:border-red-700 ring-1 ring-red-400/50'
+                    : newlyChanged === 'APROVADO'
+                      ? 'border-emerald-400 dark:border-emerald-700 ring-1 ring-emerald-400/50'
+                      : 'border-slate-200 dark:border-slate-800'
+                } ${nonPlayable ? 'opacity-75' : ''}`}
               >
                 {/* Card Header: Mesa + Status Icon */}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100 tabular-nums">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100 tabular-nums">
+                      <ChessBoardIcon className="w-4 h-4 shrink-0" />
                       MESA {String(match.boardNumber).padStart(2, '0')}
                     </span>
+                    {newlyChanged === 'REJEITADO' && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide bg-red-600 text-white">
+                        Nova rejeição
+                      </span>
+                    )}
+                    {newlyChanged === 'APROVADO' && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide bg-emerald-600 text-white">
+                        Aprovado agora
+                      </span>
+                    )}
                     {nonPlayable && (
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
                         · Automática (não entra na contagem)
@@ -614,39 +832,60 @@ export function ArbiterBoardsView() {
                     )}
                   </div>
 
-                  {!nonPlayable && <MatchStatusIcon status={match.status} />}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!nonPlayable && !isApprovedLocked && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (editingIncidentMatchId === match.id) {
+                            setEditingIncidentMatchId(null);
+                            setIncidentDraft('');
+                          } else {
+                            setEditingIncidentMatchId(match.id);
+                            setIncidentDraft(match.incidentNote || '');
+                          }
+                        }}
+                        title={match.incidentNote ? 'Editar ocorrência da mesa' : 'Registrar ocorrência da mesa'}
+                        className={`min-h-[28px] inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                          match.incidentNote || editingIncidentMatchId === match.id
+                            ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-800'
+                            : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <FileText className="w-3 h-3" />
+                        <span>{match.incidentNote ? 'Ocorrência' : '+ Ocorrência'}</span>
+                      </button>
+                    )}
+                    {!nonPlayable && <MatchStatusIcon status={match.status} />}
+                  </div>
                 </div>
 
-                {/* Players with White / Black Pawn Icons & Outcome Tags */}
+                {/* Players with White / Black Pawn Icons & Compact Outcome Tags */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 py-2 border-y border-slate-100 dark:border-slate-800">
-                  <div className="flex items-start gap-2 min-w-0">
-                    <ChessPawnIcon pieceColor="white" className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div className="min-w-0 flex flex-col items-start gap-0.5">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate max-w-full leading-snug">
-                        {match.whiteTitle ? (
-                          <span className="font-mono text-xs text-slate-500 mr-1">
-                            {match.whiteTitle}
-                          </span>
-                        ) : null}
-                        {match.whitePlayerName}
-                      </p>
-                      {outcomes.white && <PlayerOutcomeTag outcome={outcomes.white} />}
-                    </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ChessPawnIcon pieceColor="white" className="w-4 h-4 shrink-0" />
+                    {outcomes.white && <PlayerOutcomeTag outcome={outcomes.white} compact />}
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate min-w-0 leading-snug">
+                      {match.whiteTitle ? (
+                        <span className="font-mono text-xs text-slate-500 mr-1">
+                          {match.whiteTitle}
+                        </span>
+                      ) : null}
+                      {match.whitePlayerName}
+                    </p>
                   </div>
 
-                  <div className="flex items-start gap-2 min-w-0">
-                    <ChessPawnIcon pieceColor="black" className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div className="min-w-0 flex flex-col items-start gap-0.5">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate max-w-full leading-snug">
-                        {match.blackTitle ? (
-                          <span className="font-mono text-xs text-slate-500 mr-1">
-                            {match.blackTitle}
-                          </span>
-                        ) : null}
-                        {match.blackPlayerName}
-                      </p>
-                      {outcomes.black && <PlayerOutcomeTag outcome={outcomes.black} />}
-                    </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ChessPawnIcon pieceColor="black" className="w-4 h-4 shrink-0" />
+                    {outcomes.black && <PlayerOutcomeTag outcome={outcomes.black} compact />}
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate min-w-0 leading-snug">
+                      {match.blackTitle ? (
+                        <span className="font-mono text-xs text-slate-500 mr-1">
+                          {match.blackTitle}
+                        </span>
+                      ) : null}
+                      {match.blackPlayerName}
+                    </p>
                   </div>
                 </div>
 
@@ -655,6 +894,77 @@ export function ArbiterBoardsView() {
                   <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 space-y-0.5">
                     <p className="font-semibold">Correção solicitada pelo Árbitro Principal:</p>
                     <p>{match.rejectionReason || 'Verifique o resultado na mesa e reenvie.'}</p>
+                  </div>
+                )}
+
+                {/* Existing Incident Note Banner */}
+                {match.incidentNote && editingIncidentMatchId !== match.id && (
+                  <div className="p-2.5 rounded-lg bg-amber-50/80 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                    <FileText className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <span className="font-semibold">Ocorrência:</span> {match.incidentNote}
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline Incident Editor */}
+                {editingIncidentMatchId === match.id && !nonPlayable && !isApprovedLocked && (
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      {INCIDENT_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() =>
+                            setIncidentDraft((curr) =>
+                              curr.trim() ? `${curr.trim()}; ${preset}` : preset,
+                            )
+                          }
+                          className="px-2 py-1 rounded-md text-[11px] font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          + {preset}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={incidentDraft}
+                      onChange={(e) => setIncidentDraft(e.target.value)}
+                      placeholder="Descreva a ocorrência da mesa (ex.: atraso de 10 min, ajuste de relógio)..."
+                      className="w-full min-h-[36px] px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md"
+                    />
+                    <div className="flex items-center justify-end gap-2">
+                      {match.incidentNote && (
+                        <button
+                          type="button"
+                          disabled={savingIncidentId === match.id}
+                          onClick={() => void handleSaveIncident(match, '')}
+                          className="min-h-[32px] px-2.5 py-1 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-md cursor-pointer mr-auto"
+                        >
+                          Limpar ocorrência
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={savingIncidentId === match.id}
+                        onClick={() => {
+                          setEditingIncidentMatchId(null);
+                          setIncidentDraft('');
+                        }}
+                        className="min-h-[32px] px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-md cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingIncidentId === match.id}
+                        onClick={() => void handleSaveIncident(match, incidentDraft)}
+                        className="min-h-[32px] px-3 py-1 text-xs font-semibold text-white bg-[#0F1E36] hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 rounded-md disabled:opacity-60 cursor-pointer"
+                      >
+                        {savingIncidentId === match.id ? 'Salvando...' : 'Salvar ocorrência'}
+                      </button>
+                    </div>
                   </div>
                 )}
 
