@@ -1251,35 +1251,57 @@ export function ChiefArbiterPanelView({
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
-        <div className="p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Mesas válidas
-            {metrics.nonPlayable > 0 ? ` (+${metrics.nonPlayable} BYE)` : ''}
+      <div className="grid grid-cols-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-x divide-slate-200 dark:divide-slate-800">
+        <div className="px-1 py-2 sm:p-4 text-center sm:text-left min-w-0">
+          <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 leading-tight truncate">
+            <span className="sm:hidden">Válidas</span>
+            <span className="hidden sm:inline">
+              Mesas válidas
+              {metrics.nonPlayable > 0 ? ` (+${metrics.nonPlayable} BYE)` : ''}
+            </span>
           </p>
-          <p className="font-mono text-xl font-semibold tabular-nums mt-1">{metrics.total}</p>
+          <p className="font-mono text-base sm:text-xl font-semibold tabular-nums mt-0.5 sm:mt-1 leading-tight">
+            {metrics.total}
+          </p>
+          {metrics.nonPlayable > 0 && (
+            <p className="sm:hidden text-[9px] text-slate-400 leading-none mt-0.5 truncate">
+              +{metrics.nonPlayable} BYE
+            </p>
+          )}
         </div>
-        <div className="p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Pendentes</p>
-          <p className="font-mono text-xl font-semibold tabular-nums mt-1 text-slate-600 dark:text-slate-300">
+        <div className="px-1 py-2 sm:p-4 text-center sm:text-left min-w-0">
+          <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 leading-tight truncate">
+            <span className="sm:hidden">Pend.</span>
+            <span className="hidden sm:inline">Pendentes</span>
+          </p>
+          <p className="font-mono text-base sm:text-xl font-semibold tabular-nums mt-0.5 sm:mt-1 leading-tight text-slate-600 dark:text-slate-300">
             {metrics.pending}
           </p>
         </div>
-        <div className="p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Aguardando</p>
-          <p className="font-mono text-xl font-semibold tabular-nums mt-1 text-amber-600 dark:text-amber-400">
+        <div className="px-1 py-2 sm:p-4 text-center sm:text-left min-w-0">
+          <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 leading-tight truncate">
+            <span className="sm:hidden">Aguard.</span>
+            <span className="hidden sm:inline">Aguardando</span>
+          </p>
+          <p className="font-mono text-base sm:text-xl font-semibold tabular-nums mt-0.5 sm:mt-1 leading-tight text-amber-600 dark:text-amber-400">
             {metrics.waiting}
           </p>
         </div>
-        <div className="p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Aprovados</p>
-          <p className="font-mono text-xl font-semibold tabular-nums mt-1 text-emerald-600 dark:text-emerald-400">
+        <div className="px-1 py-2 sm:p-4 text-center sm:text-left min-w-0">
+          <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 leading-tight truncate">
+            <span className="sm:hidden">Aprov.</span>
+            <span className="hidden sm:inline">Aprovados</span>
+          </p>
+          <p className="font-mono text-base sm:text-xl font-semibold tabular-nums mt-0.5 sm:mt-1 leading-tight text-emerald-600 dark:text-emerald-400">
             {metrics.approved}
           </p>
         </div>
-        <div className="p-4 col-span-2 sm:col-span-1">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Rejeitados</p>
-          <p className="font-mono text-xl font-semibold tabular-nums mt-1 text-red-600 dark:text-red-400">
+        <div className="px-1 py-2 sm:p-4 text-center sm:text-left min-w-0">
+          <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 leading-tight truncate">
+            <span className="sm:hidden">Rejeit.</span>
+            <span className="hidden sm:inline">Rejeitados</span>
+          </p>
+          <p className="font-mono text-base sm:text-xl font-semibold tabular-nums mt-0.5 sm:mt-1 leading-tight text-red-600 dark:text-red-400">
             {metrics.rejected}
           </p>
         </div>
