@@ -1487,20 +1487,20 @@ export function ChiefArbiterPanelView({
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 w-full sm:w-auto">
             <input
               type="number"
               min={1}
               value={boardFilter}
               onChange={(e) => setBoardFilter(e.target.value)}
               placeholder="Mesa nº"
-              className="w-24 sm:w-28 min-h-[38px] px-3 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/15 dark:focus:ring-slate-100/15"
+              className="w-20 sm:w-28 shrink-0 min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/15 dark:focus:ring-slate-100/15"
             />
 
             <select
               value={arbiterFilter}
               onChange={(e) => setArbiterFilter(e.target.value)}
-              className="flex-1 sm:w-52 min-h-[38px] px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/15 dark:focus:ring-slate-100/15"
+              className="flex-1 min-w-0 sm:flex-none sm:w-52 min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/15 dark:focus:ring-slate-100/15 truncate"
             >
               <option value="ALL">Todos os árbitros</option>
               <option value="Sem árbitro">Sem árbitro atribuído</option>
@@ -1523,7 +1523,7 @@ export function ChiefArbiterPanelView({
                   setBoardFilter('');
                   setPlayerSearch('');
                 }}
-                className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                className="min-h-[38px] inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 <X className="w-3.5 h-3.5" />
                 Limpar
