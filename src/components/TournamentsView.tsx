@@ -23,6 +23,7 @@ import {
   Globe,
   MapPin,
   Plus,
+  QrCode,
   Search,
   Trash2,
   Trophy,
@@ -43,6 +44,7 @@ import {
   type TournamentRecord,
   type TournamentStatus,
 } from '../types/chessArbiter';
+import { ShowroomQrModal } from './ShowroomQrModal';
 
 const TEST_CHESS_RESULTS_URL = 'https://s1.chess-results.com/tnr1538416.aspx?lan=1';
 
@@ -113,6 +115,7 @@ export function TournamentsView() {
   const [inspectLoading, setInspectLoading] = useState(false);
   const [playerSearch, setPlayerSearch] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [qrTournament, setQrTournament] = useState<TournamentRecord | null>(null);
 
   const excelInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -953,6 +956,16 @@ export function TournamentsView() {
                   Jogadores ({t.playersCount})
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => setQrTournament(t)}
+                  title="QR Code e link público do Showroom"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  QR Code
+                </button>
+
                 {t.chessResultsUrl && (
                   <a
                     href={t.chessResultsUrl}
@@ -1102,6 +1115,12 @@ export function TournamentsView() {
           </div>
         </div>
       )}
+
+      <ShowroomQrModal
+        open={Boolean(qrTournament)}
+        onClose={() => setQrTournament(null)}
+        tournament={qrTournament}
+      />
     </div>
   );
 }

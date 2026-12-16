@@ -47,6 +47,7 @@ interface ShowroomModalProps {
   roundNumber?: number;
   matches?: MatchRecord[];
   allowSelection?: boolean;
+  initialTournamentId?: string;
 }
 
 export function ShowroomModal({
@@ -57,6 +58,7 @@ export function ShowroomModal({
   roundNumber: externalRoundNumber = 1,
   matches: externalMatches,
   allowSelection = false,
+  initialTournamentId,
 }: ShowroomModalProps) {
   const [viewTab, setViewTab] = useState<'BOARDS' | 'STANDINGS'>('BOARDS');
   const [carouselIndex, setCarouselIndex] = useState(0);
@@ -76,7 +78,9 @@ export function ShowroomModal({
 
   // Self-managed state when allowSelection is true (e.g., public Showroom from Login screen)
   const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
-  const [selectedTournamentId, setSelectedTournamentId] = useState('');
+  const [selectedTournamentId, setSelectedTournamentId] = useState(
+    () => initialTournamentId || '',
+  );
   const [selectedRound, setSelectedRound] = useState(1);
   const [internalMatches, setInternalMatches] = useState<MatchRecord[]>([]);
   const [loadingTournaments, setLoadingTournaments] = useState(false);
@@ -86,6 +90,12 @@ export function ShowroomModal({
 
   const [lastMatchesSyncAt, setLastMatchesSyncAt] = useState<string | null>(null);
   const tournamentsFetchedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (open && allowSelection && initialTournamentId) {
+      setSelectedTournamentId(initialTournamentId);
+    }
+  }, [open, allowSelection, initialTournamentId]);
 
   // Fetch tournaments via server-cached endpoint (with Firestore fallback)
   useEffect(() => {
@@ -104,6 +114,9 @@ export function ShowroomModal({
       tournamentsFetchedAtRef.current = Date.now();
       if (list.length > 0) {
         setSelectedTournamentId((prev) => {
+          if (initialTournamentId && list.some((t) => t.id === initialTournamentId)) {
+            return initialTournamentId;
+          }
           if (prev && list.some((t) => t.id === prev)) return prev;
           const active = list.find((t) => t.status === 'EM_ANDAMENTO') || list[0];
           return active.id;

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { clearShowroomUrlParam, getInitialShowroomTournamentId } from '../lib/showroomUrl';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ShowroomModal } from './ShowroomModal';
 
@@ -73,7 +74,12 @@ export function LoginView() {
   const [showProviderGuide, setShowProviderGuide] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [logoError, setLogoError] = useState(false);
-  const [showroomOpen, setShowroomOpen] = useState(false);
+  const [directShowroomId, setDirectShowroomId] = useState<string>(() =>
+    getInitialShowroomTournamentId(),
+  );
+  const [showroomOpen, setShowroomOpen] = useState<boolean>(() =>
+    Boolean(getInitialShowroomTournamentId()),
+  );
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -565,8 +571,13 @@ export function LoginView() {
 
       <ShowroomModal
         open={showroomOpen}
-        onClose={() => setShowroomOpen(false)}
+        onClose={() => {
+          setShowroomOpen(false);
+          setDirectShowroomId('');
+          clearShowroomUrlParam();
+        }}
         allowSelection
+        initialTournamentId={directShowroomId || undefined}
       />
     </div>
   );

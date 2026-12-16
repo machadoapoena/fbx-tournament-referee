@@ -15,11 +15,13 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAUpdatePrompt } from './components/PWAUpdatePrompt';
 import { ResultHistoryView } from './components/ResultHistoryView';
 import { RoundSyncAndBoardsView } from './components/RoundSyncAndBoardsView';
+import { ShowroomModal } from './components/ShowroomModal';
 import { TournamentsView } from './components/TournamentsView';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { TournamentDataProvider, useTournamentData } from './context/TournamentDataContext';
 import { db } from './lib/firebase';
+import { clearShowroomUrlParam, getInitialShowroomTournamentId } from './lib/showroomUrl';
 import type { MatchRecord } from './types/chessArbiter';
 
 function ChessArbiterContent() {
@@ -29,6 +31,12 @@ function ChessArbiterContent() {
   const [activeTournamentId, setActiveTournamentId] = useState('');
   const [waitingBadgeCount, setWaitingBadgeCount] = useState(0);
   const [rejectedBadgeCount, setRejectedBadgeCount] = useState(0);
+  const [directShowroomId, setDirectShowroomId] = useState<string>(() =>
+    getInitialShowroomTournamentId(),
+  );
+  const [directShowroomOpen, setDirectShowroomOpen] = useState<boolean>(() =>
+    Boolean(getInitialShowroomTournamentId()),
+  );
 
   useEffect(() => {
     if (!profile) {
@@ -168,6 +176,16 @@ function ChessArbiterContent() {
       {resolvedTab === 'tournaments' && <TournamentsView />}
       {resolvedTab === 'history' && <ResultHistoryView />}
       {resolvedTab === 'arbiters' && <ArbitersView />}
+      <ShowroomModal
+        open={directShowroomOpen}
+        onClose={() => {
+          setDirectShowroomOpen(false);
+          setDirectShowroomId('');
+          clearShowroomUrlParam();
+        }}
+        allowSelection
+        initialTournamentId={directShowroomId || undefined}
+      />
     </AppShell>
   );
 }

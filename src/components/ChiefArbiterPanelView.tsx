@@ -29,6 +29,7 @@ import {
   MinusCircle,
   MonitorPlay,
   Printer,
+  QrCode,
   Search,
   X,
   XCircle,
@@ -53,6 +54,7 @@ import {
 import { getPlayerOutcomes, isNonPlayableMatch, PlayerOutcomeTag } from './ArbiterBoardsView';
 import { ChessPawnIcon } from './ChessEmblem';
 import { ShowroomModal } from './ShowroomModal';
+import { ShowroomQrModal } from './ShowroomQrModal';
 
 function ChiefStatusIcon({ status, nonPlayable }: { status: MatchStatus; nonPlayable: boolean }) {
   if (nonPlayable) {
@@ -224,6 +226,7 @@ export function ChiefArbiterPanelView({
   // View Mode & Selection & Modals
   const [viewMode, setViewMode] = useState<'LIST' | 'GRID'>('LIST');
   const [showroomOpen, setShowroomOpen] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [detailMatchId, setDetailMatchId] = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<MatchRecord | null>(null);
@@ -1223,11 +1226,24 @@ export function ChiefArbiterPanelView({
             </select>
           </div>
 
-          <div className="md:col-span-3 text-xs text-slate-500 dark:text-slate-400 md:text-right">
-            Situação da rodada:{' '}
-            <strong className="text-slate-900 dark:text-slate-100">
-              {roundMeta ? ROUND_STATUS_LABELS[roundMeta.status] : 'Não sincronizada'}
-            </strong>
+          <div className="md:col-span-3 flex items-center justify-between md:justify-end gap-2.5 text-xs text-slate-500 dark:text-slate-400">
+            <span>
+              Situação:{' '}
+              <strong className="text-slate-900 dark:text-slate-100">
+                {roundMeta ? ROUND_STATUS_LABELS[roundMeta.status] : 'Não sincronizada'}
+              </strong>
+            </span>
+            {selectedTournament && (
+              <button
+                type="button"
+                onClick={() => setQrModalOpen(true)}
+                title="QR Code e link público do Showroom"
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors cursor-pointer shrink-0"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                QR Code
+              </button>
+            )}
           </div>
         </div>
 
@@ -2518,6 +2534,11 @@ export function ChiefArbiterPanelView({
         chessResultsUrl={selectedTournament?.chessResultsUrl}
         roundNumber={selectedRound}
         matches={matches}
+      />
+      <ShowroomQrModal
+        open={qrModalOpen}
+        onClose={() => setQrModalOpen(false)}
+        tournament={selectedTournament}
       />
     </div>
   );
