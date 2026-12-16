@@ -17,9 +17,11 @@ import {
   Clock,
   FileText,
   Lock,
+  RotateCcw,
   Search,
   Send,
   X,
+  Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTournamentData } from '../context/TournamentDataContext';
@@ -236,6 +238,26 @@ export function ArbiterBoardsView({
     matchId: string;
     result: string;
   } | null>(null);
+  const [quickTapMode, setQuickTapMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('chess-arbiter:quick-tap-mode') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [expandedWoIds, setExpandedWoIds] = useState<Record<string, boolean>>({});
+  const [undoToast, setUndoToast] = useState<{
+    tournamentId: string;
+    matchId: string;
+    boardNumber: number;
+    sentResult: string;
+    previousResult: string;
+    previousStatus: MatchStatus;
+    previousRejectionReason: string;
+    expiresAt: number;
+  } | null>(null);
+  const [undoSecondsLeft, setUndoSecondsLeft] = useState(5);
+  const [undoing, setUndoing] = useState(false);
   const [submittingMatchId, setSubmittingMatchId] = useState<string | null>(null);
   const [editingIncidentMatchId, setEditingIncidentMatchId] = useState<string | null>(null);
   const [incidentDraft, setIncidentDraft] = useState('');
@@ -245,6 +267,33 @@ export function ArbiterBoardsView({
   >({});
   const prevBoardStatusRef = useRef<Map<string, MatchStatus> | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const updateQuickTapMode = (enabled: boolean) => {
+    setQuickTapMode(enabled);
+    if (enabled) {
+      setPendingConfirm(null);
+    }
+    try {
+      localStorage.setItem('chess-arbiter:quick-tap-mode', String(enabled));
+    } catch {
+      // Ignore storage errors in restricted browsing contexts
+    }
+  };
+
+  useEffect(() => {
+    if (!undoToast || undoing) return;
+    const tick = () => {
+      const remainingMs = undoToast.expiresAt - Date.now();
+      if (remainingMs <= 0) {
+        setUndoToast(null);
+        return;
+      }
+      setUndoSecondsLeft(Math.max(1, Math.ceil(remainingMs / 1000)));
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [undoToast, undoing]);
 
   const selectedTournament = useMemo(
     () => tournaments.find((t) => t.id === selectedTournamentId) || null,
@@ -399,7 +448,11 @@ export function ArbiterBoardsView({
     });
   }, [matches, statusFilter, playerSearch]);
 
-  const handleConfirmSend = async (match: MatchRecord, result: string) => {
+  const handleConfirmSend = async (
+    match: MatchRecord,
+    result: string,
+    options?: { fromQuickTap?: boolean },
+  ) => {
     if (!user || !profile || !selectedTournamentId) return;
 
     if (isAuxiliary && match.status === 'APROVADO') {
@@ -410,6 +463,10 @@ export function ArbiterBoardsView({
       setPendingConfirm(null);
       return;
     }
+
+    const previousResult = match.submittedResult || '';
+    const previousStatus = match.status;
+    const previousRejectionReason = match.rejectionReason || '';
 
     setSubmittingMatchId(match.id);
     setFeedback(null);
@@ -436,15 +493,15 @@ export function ArbiterBoardsView({
         roundNumber: match.roundNumber,
         boardNumber: match.boardNumber,
         matchId: match.id,
-        previousResult: match.submittedResult || '—',
+        previousResult: previousResult || '—',
         newResult: result,
-        previousStatus: match.status,
+        previousStatus,
         newStatus: 'AGUARDANDO_CONFERENCIA',
         changedBy: user.uid,
         changedByName: profile.displayName.slice(0, 120),
         changedByRole: profile.role,
         reason:
-          match.status === 'REJEITADO'
+          previousStatus === 'REJEITADO'
             ? 'Correção enviada após solicitação do árbitro principal'
             : 'Resultado informado pelo árbitro de salão',
         createdAt: serverTimestamp(),
@@ -453,10 +510,24 @@ export function ArbiterBoardsView({
       await batch.commit();
 
       setPendingConfirm(null);
-      setFeedback({
-        type: 'success',
-        text: `Mesa ${String(match.boardNumber).padStart(2, '0')}: resultado ${result} enviado para conferência.`,
-      });
+      if (options?.fromQuickTap) {
+        setUndoSecondsLeft(5);
+        setUndoToast({
+          tournamentId: selectedTournamentId,
+          matchId: match.id,
+          boardNumber: match.boardNumber,
+          sentResult: result,
+          previousResult,
+          previousStatus,
+          previousRejectionReason,
+          expiresAt: Date.now() + 5000,
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          text: `Mesa ${String(match.boardNumber).padStart(2, '0')}: resultado ${result} enviado para conferência.`,
+        });
+      }
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -464,6 +535,108 @@ export function ArbiterBoardsView({
       });
     } finally {
       setSubmittingMatchId(null);
+    }
+  };
+
+  const handleResultTap = (match: MatchRecord, result: string) => {
+    if (isAuxiliary && match.status === 'APROVADO') return;
+
+    if (quickTapMode) {
+      if (match.submittedResult === result && match.status === 'AGUARDANDO_CONFERENCIA') {
+        return;
+      }
+      void handleConfirmSend(match, result, { fromQuickTap: true });
+      return;
+    }
+
+    setPendingConfirm({ matchId: match.id, result });
+  };
+
+  const handleUndoSend = async () => {
+    if (!user || !profile || !undoToast || undoing) return;
+
+    const liveMatch = matches.find((m) => m.id === undoToast.matchId);
+    if (liveMatch && isAuxiliary && liveMatch.status === 'APROVADO') {
+      setFeedback({
+        type: 'error',
+        text: `Mesa ${String(undoToast.boardNumber).padStart(2, '0')} já foi aprovada pelo Árbitro Principal e não pode ser desfeita.`,
+      });
+      setUndoToast(null);
+      return;
+    }
+
+    setUndoing(true);
+    setFeedback(null);
+
+    const targetStatus: MatchStatus =
+      undoToast.previousStatus === 'REJEITADO'
+        ? 'REJEITADO'
+        : undoToast.previousStatus === 'AGUARDANDO_CONFERENCIA' && undoToast.previousResult
+          ? 'AGUARDANDO_CONFERENCIA'
+          : 'PENDENTE';
+    const targetResult = targetStatus === 'PENDENTE' ? '' : undoToast.previousResult;
+    const targetRejectionReason =
+      targetStatus === 'REJEITADO' ? undoToast.previousRejectionReason : '';
+
+    try {
+      const batch = writeBatch(db);
+      const matchRef = doc(db, 'tournaments', undoToast.tournamentId, 'matches', undoToast.matchId);
+      const historyRef = doc(
+        collection(db, 'tournaments', undoToast.tournamentId, 'result_history'),
+      );
+
+      if (targetStatus === 'AGUARDANDO_CONFERENCIA') {
+        batch.update(matchRef, {
+          submittedResult: targetResult,
+          submittedBy: user.uid,
+          submittedByName: profile.displayName.slice(0, 120),
+          submittedAt: serverTimestamp(),
+          status: 'AGUARDANDO_CONFERENCIA',
+          rejectionReason: '',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.update(matchRef, {
+          submittedResult: targetResult,
+          status: targetStatus,
+          rejectionReason: targetRejectionReason,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      batch.set(historyRef, {
+        tournamentId: undoToast.tournamentId,
+        roundNumber: liveMatch?.roundNumber ?? selectedRound,
+        boardNumber: undoToast.boardNumber,
+        matchId: undoToast.matchId,
+        previousResult: undoToast.sentResult,
+        newResult: targetResult || '—',
+        previousStatus: 'AGUARDANDO_CONFERENCIA',
+        newStatus: targetStatus,
+        changedBy: user.uid,
+        changedByName: profile.displayName.slice(0, 120),
+        changedByRole: profile.role,
+        reason: 'Envio desfeito pelo árbitro (lançamento em 1 toque)',
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+
+      const undoneBoard = String(undoToast.boardNumber).padStart(2, '0');
+      const undoneResult = undoToast.sentResult;
+      setUndoToast(null);
+      setFeedback({
+        type: 'success',
+        text: `Mesa ${undoneBoard}: envio de ${undoneResult} desfeito.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: formatReadableError(err, 'Não foi possível desfazer o envio.'),
+      });
+      setUndoToast(null);
+    } finally {
+      setUndoing(false);
     }
   };
 
@@ -553,14 +726,46 @@ export function ArbiterBoardsView({
     <div className="space-y-5 max-w-3xl mx-auto">
       {/* Compact Header & Tournament/Round Selector */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
             <h1 className="font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
               {isAuxiliary ? 'Minhas Mesas' : 'Lançamento Rápido de Resultados'}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Toque no resultado da partida e confirme para enviar em tempo real à mesa principal.
+              {quickTapMode
+                ? 'Modo 1 toque ativo: tocou no placar, enviou na hora com 5s para desfazer.'
+                : 'Toque no resultado da partida e confirme para enviar em tempo real à mesa principal.'}
             </p>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Modo de envio de resultado"
+            className="inline-flex items-center p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start sm:self-auto shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => updateQuickTapMode(true)}
+              className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                quickTapMode
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              1 toque
+            </button>
+            <button
+              type="button"
+              onClick={() => updateQuickTapMode(false)}
+              className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                !quickTapMode
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Confirmar
+            </button>
           </div>
         </div>
 
@@ -979,63 +1184,88 @@ export function ArbiterBoardsView({
                 )}
 
                 {/* Compact Touch Result Buttons (only for playable matches) */}
-                {!nonPlayable && !isApprovedLocked && (
-                  <div className="space-y-1.5">
-                    <div className="grid grid-cols-3 gap-2">
-                      {PRIMARY_RESULT_OPTIONS.map((resOpt) => {
-                        const isChosen =
-                          selectedOption === resOpt ||
-                          (!selectedOption && match.submittedResult === resOpt);
-                        return (
-                          <button
-                            key={resOpt}
-                            type="button"
-                            disabled={isSubmitting}
-                            onClick={() =>
-                              setPendingConfirm({ matchId: match.id, result: resOpt })
-                            }
-                            className={`min-h-[36px] py-1 rounded-md font-mono text-sm font-bold transition-colors cursor-pointer ${
-                              isChosen
-                                ? 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700'
-                            }`}
-                          >
-                            {resOpt}
-                          </button>
-                        );
-                      })}
-                    </div>
+                {!nonPlayable && !isApprovedLocked && (() => {
+                  const isSpecialSelected = SPECIAL_RESULT_OPTIONS.some(
+                    (opt) => opt.value === effectiveResult,
+                  );
+                  const showWoOptions = Boolean(expandedWoIds[match.id]) || isSpecialSelected;
 
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {SPECIAL_RESULT_OPTIONS.map((opt) => {
-                        const isChosen =
-                          selectedOption === opt.value ||
-                          (!selectedOption && match.submittedResult === opt.value);
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            disabled={isSubmitting}
-                            title={opt.value}
-                            onClick={() =>
-                              setPendingConfirm({ matchId: match.id, result: opt.value })
-                            }
-                            className={`min-h-[28px] px-1.5 py-0.5 rounded-md text-[11px] font-mono font-medium border transition-colors cursor-pointer truncate ${
-                              isChosen
-                                ? 'bg-[#0F1E36] text-white border-[#0F1E36] dark:bg-slate-100 dark:text-slate-900'
-                                : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
+                  return (
+                    <div className="space-y-1.5">
+                      <div className="grid grid-cols-[1fr_1fr_1fr_auto] gap-1.5 sm:gap-2">
+                        {PRIMARY_RESULT_OPTIONS.map((resOpt) => {
+                          const isChosen =
+                            selectedOption === resOpt ||
+                            (!selectedOption && match.submittedResult === resOpt);
+                          return (
+                            <button
+                              key={resOpt}
+                              type="button"
+                              disabled={isSubmitting}
+                              onClick={() => handleResultTap(match, resOpt)}
+                              className={`min-h-[38px] py-1 rounded-md font-mono text-sm font-bold transition-colors cursor-pointer disabled:opacity-60 ${
+                                isChosen
+                                  ? 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700'
+                              }`}
+                            >
+                              {resOpt}
+                            </button>
+                          );
+                        })}
 
-                {/* Inline 1-Tap Confirmation Bar */}
-                {selectedOption && (
+                        <button
+                          type="button"
+                          disabled={isSubmitting}
+                          aria-expanded={showWoOptions}
+                          title="Opções de W.O. e empate nulo"
+                          onClick={() =>
+                            setExpandedWoIds((curr) => ({
+                              ...curr,
+                              [match.id]: !showWoOptions,
+                            }))
+                          }
+                          className={`min-h-[38px] px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                            showWoOptions
+                              ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100 border-slate-300 dark:border-slate-600'
+                              : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {showWoOptions ? 'W.O. −' : '+ W.O.'}
+                        </button>
+                      </div>
+
+                      {showWoOptions && (
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {SPECIAL_RESULT_OPTIONS.map((opt) => {
+                            const isChosen =
+                              selectedOption === opt.value ||
+                              (!selectedOption && match.submittedResult === opt.value);
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                disabled={isSubmitting}
+                                title={opt.value}
+                                onClick={() => handleResultTap(match, opt.value)}
+                                className={`min-h-[30px] px-1.5 py-0.5 rounded-md text-[11px] font-mono font-medium border transition-colors cursor-pointer truncate disabled:opacity-60 ${
+                                  isChosen
+                                    ? 'bg-[#0F1E36] text-white border-[#0F1E36] dark:bg-slate-100 dark:text-slate-900'
+                                    : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Inline Confirmation Bar (when quick-tap mode is off) */}
+                {!quickTapMode && selectedOption && (
                   <div className="p-2.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                     <span className="text-xs sm:text-sm text-slate-800 dark:text-slate-100">
                       Confirmar resultado{' '}
@@ -1069,6 +1299,49 @@ export function ArbiterBoardsView({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Floating 5-Second Undo Toast Bar */}
+      {undoToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 sm:bottom-5 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40"
+        >
+          <div className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xl border border-slate-700 dark:border-slate-300">
+            <div className="min-w-0 flex items-center gap-2 text-xs">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0" />
+              <span className="truncate">
+                Mesa{' '}
+                <strong className="font-mono">
+                  {String(undoToast.boardNumber).padStart(2, '0')}
+                </strong>
+                : <strong className="font-mono">{undoToast.sentResult}</strong> enviado
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={undoing}
+                onClick={() => void handleUndoSend()}
+                className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-slate-950 disabled:opacity-60 cursor-pointer transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                {undoing ? 'Desfazendo...' : `Desfazer (${undoSecondsLeft}s)`}
+              </button>
+              <button
+                type="button"
+                disabled={undoing}
+                onClick={() => setUndoToast(null)}
+                aria-label="Fechar aviso de desfazer"
+                className="p-1 rounded-md opacity-70 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

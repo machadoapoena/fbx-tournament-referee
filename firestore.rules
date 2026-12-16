@@ -456,6 +456,20 @@ service cloud.firestore {
                 'incidentNote', 'updatedAt'
               ])
             )
+            ||
+            // Tier 2c: Auxiliary Arbiter assigned to this board can undo their own unapproved submission back to PENDENTE or REJEITADO
+            (
+              existing().assignedArbiterUid == request.auth.uid
+              && existing().status == 'AGUARDANDO_CONFERENCIA'
+              && existing().submittedBy == request.auth.uid
+              && (
+                (incoming().status == 'PENDENTE' && incoming().submittedResult == '')
+                || incoming().status == 'REJEITADO'
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'submittedResult', 'status', 'rejectionReason', 'updatedAt'
+              ])
+            )
           );
 
         allow delete: if isAdmin() && isValidId(tournamentId) && isValidId(matchId);
