@@ -1054,136 +1054,139 @@ export function ChiefArbiterPanelView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
           {selectedIds.length > 0 && (
             <button
               type="button"
               disabled={busyAction}
               onClick={() => void handleApproveBatch()}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg cursor-pointer"
+              className="w-full sm:w-auto min-h-[38px] sm:min-h-[42px] inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-1.5 sm:py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg cursor-pointer whitespace-nowrap"
             >
-              <CheckSquare className="w-4 h-4" />
+              <CheckSquare className="w-4 h-4 shrink-0" />
               Aprovar selecionados ({selectedIds.length})
             </button>
           )}
 
           {matches.length > 0 && (
-            <div ref={printMenuRef} className="relative">
-              <button
-                type="button"
-                disabled={busyAction}
-                aria-haspopup="menu"
-                aria-expanded={printMenuOpen}
-                onClick={() => {
-                  setExportMenuOpen(false);
-                  setPrintMenuOpen((prev) => !prev);
-                }}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg disabled:opacity-50 cursor-pointer transition-colors"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Imprimir PDF</span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform ${
-                    printMenuOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              {printMenuOpen && (
-                <div
-                  role="menu"
-                  aria-label="Impressão da rodada em PDF"
-                  className="absolute right-0 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg p-1.5 z-30"
+            <div className="flex items-center gap-1.5 sm:gap-2.5 w-full sm:w-auto">
+              <div ref={printMenuRef} className="relative flex-auto sm:flex-none">
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  aria-haspopup="menu"
+                  aria-expanded={printMenuOpen}
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    setPrintMenuOpen((prev) => !prev);
+                  }}
+                  className="w-full sm:w-auto min-h-[34px] sm:min-h-[42px] inline-flex items-center justify-center gap-1 sm:gap-2 px-2 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={handlePrintPairingsPdf}
-                    className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
+                  <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span className="sm:hidden">PDF</span>
+                  <span className="hidden sm:inline">Imprimir PDF</span>
+                  <ChevronDown
+                    className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 transition-transform ${
+                      printMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {printMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Impressão da rodada em PDF"
+                    className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg p-1.5 z-30"
                   >
-                    <FileText className="w-4 h-4 text-[#0F1E36] dark:text-slate-300 shrink-0" />
-                    <span>Folha de Emparceiramento (Mural)</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={handlePrintSlipsPdf}
-                    className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handlePrintPairingsPdf}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
+                    >
+                      <FileText className="w-4 h-4 text-[#0F1E36] dark:text-slate-300 shrink-0" />
+                      <span>Folha de Emparceiramento (Mural)</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handlePrintSlipsPdf}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
+                    >
+                      <Printer className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>Súmulas para Assinatura (4/folha)</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div ref={exportMenuRef} className="relative flex-auto sm:flex-none">
+                <button
+                  type="button"
+                  disabled={busyAction || metrics.approved === 0}
+                  aria-haspopup="menu"
+                  aria-expanded={exportMenuOpen}
+                  onClick={() => {
+                    setPrintMenuOpen(false);
+                    setExportMenuOpen((prev) => !prev);
+                  }}
+                  title={
+                    metrics.approved === 0
+                      ? 'Aprove pelo menos uma mesa para exportar'
+                      : `Exportar ${metrics.approved} resultado(s) aprovado(s) da Rodada ${selectedRound}`
+                  }
+                  className="w-full sm:w-auto min-h-[34px] sm:min-h-[42px] inline-flex items-center justify-center gap-1 sm:gap-2 px-2 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span className="sm:hidden">Exportar ({metrics.approved})</span>
+                  <span className="hidden sm:inline">Exportar aprovados ({metrics.approved})</span>
+                  <ChevronDown
+                    className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 transition-transform ${
+                      exportMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {exportMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Formato de exportação"
+                    className="absolute left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-0 mt-1.5 w-52 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg p-1.5 z-30"
                   >
-                    <Printer className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>Súmulas para Assinatura (4/folha)</span>
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleExportApprovedExcel}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>Exportar em Excel (.xlsx)</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleExportApprovedPdf}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
+                    >
+                      <FileText className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+                      <span>Exportar em PDF (.pdf)</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {roundMeta?.status !== 'FINALIZADA' && (
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => void handleFinalizeRound()}
+                  className="flex-auto sm:flex-none min-h-[34px] sm:min-h-[42px] inline-flex items-center justify-center gap-1 sm:gap-2 px-2 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-white bg-[#0F1E36] hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 rounded-lg cursor-pointer whitespace-nowrap"
+                >
+                  <Flag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span className="sm:hidden">Finalizar R{selectedRound}</span>
+                  <span className="hidden sm:inline">Finalizar Rodada {selectedRound}</span>
+                </button>
               )}
             </div>
-          )}
-
-          {matches.length > 0 && (
-            <div ref={exportMenuRef} className="relative">
-              <button
-                type="button"
-                disabled={busyAction || metrics.approved === 0}
-                aria-haspopup="menu"
-                aria-expanded={exportMenuOpen}
-                onClick={() => {
-                  setPrintMenuOpen(false);
-                  setExportMenuOpen((prev) => !prev);
-                }}
-                title={
-                  metrics.approved === 0
-                    ? 'Aprove pelo menos uma mesa para exportar'
-                    : `Exportar ${metrics.approved} resultado(s) aprovado(s) da Rodada ${selectedRound}`
-                }
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg disabled:opacity-50 cursor-pointer transition-colors"
-              >
-                <Download className="w-4 h-4" />
-                <span>Exportar aprovados ({metrics.approved})</span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform ${
-                    exportMenuOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              {exportMenuOpen && (
-                <div
-                  role="menu"
-                  aria-label="Formato de exportação"
-                  className="absolute right-0 mt-1.5 w-52 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg p-1.5 z-30"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={handleExportApprovedExcel}
-                    className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
-                  >
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>Exportar em Excel (.xlsx)</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={handleExportApprovedPdf}
-                    className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
-                  >
-                    <FileText className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
-                    <span>Exportar em PDF (.pdf)</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {matches.length > 0 && roundMeta?.status !== 'FINALIZADA' && (
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={() => void handleFinalizeRound()}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F1E36] hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 rounded-lg cursor-pointer"
-            >
-              <Flag className="w-4 h-4" />
-              Finalizar Rodada {selectedRound}
-            </button>
           )}
         </div>
       </div>
