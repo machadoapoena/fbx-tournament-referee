@@ -25,6 +25,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTournamentData } from '../context/TournamentDataContext';
+import {
+  buildMatchArbiterFields,
+  formatMatchArbitersLabel,
+  getMatchAssignedArbiters,
+  MAX_ARBITERS_PER_BOARD,
+  toArbiterEntry,
+} from '../lib/arbiterAssignments';
 import { parsePairingsFromExcel } from '../lib/excelParser';
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
@@ -83,6 +90,7 @@ export function RoundSyncAndBoardsView() {
   const [rangeStart, setRangeStart] = useState(1);
   const [rangeEnd, setRangeEnd] = useState(10);
   const [rangeArbiterId, setRangeArbiterId] = useState('');
+  const [appendOnRangeAssign, setAppendOnRangeAssign] = useState(true);
   const [assigningRange, setAssigningRange] = useState(false);
 
   const [feedback, setFeedback] = useState<{
@@ -560,22 +568,50 @@ export function RoundSyncAndBoardsView() {
     setFeedback(null);
 
     try {
-      const batch = writeBatch(db);
+      let skippedAtLimit = 0;
+      const arbiterEntry = toArbiterEntry(arbiter);
+      const updates: Array<{ matchId: string; fields: ReturnType<typeof buildMatchArbiterFields> }> = [];
+
       for (const m of targets) {
-        batch.update(doc(db, 'tournaments', selectedTournament.id, 'matches', m.id), {
-          assignedArbiterId: arbiter.id,
-          assignedArbiterUid: arbiter.linkedUid || '',
-          assignedArbiterName: arbiter.fullName.slice(0, 120),
-          updatedAt: serverTimestamp(),
+        const current = appendOnRangeAssign ? getMatchAssignedArbiters(m) : [];
+        const alreadyAssigned = current.some((e) => e.id === arbiterEntry.id);
+        if (!alreadyAssigned && current.length >= MAX_ARBITERS_PER_BOARD) {
+          skippedAtLimit += 1;
+          continue;
+        }
+        const nextEntries = alreadyAssigned ? current : [...current, arbiterEntry];
+        updates.push({
+          matchId: m.id,
+          fields: buildMatchArbiterFields(nextEntries),
         });
       }
-      await batch.commit();
+
+      const chunkSize = 350;
+      for (let i = 0; i < updates.length; i += chunkSize) {
+        const batch = writeBatch(db);
+        for (const item of updates.slice(i, i + chunkSize)) {
+          batch.update(doc(db, 'tournaments', selectedTournament.id, 'matches', item.matchId), {
+            ...item.fields,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+
+      const actionDesc = appendOnRangeAssign
+        ? `adicionado às mesas ${minB} a ${maxB}`
+        : `definido como responsável nas mesas ${minB} a ${maxB}`;
+      const limitNote =
+        skippedAtLimit > 0
+          ? ` (${skippedAtLimit} mesa(s) já atingiram o limite de ${MAX_ARBITERS_PER_BOARD} árbitros).`
+          : '';
+      const loginNote = !arbiter.linkedUid
+        ? ' Observação: este árbitro ainda não fez o 1º login; assim que entrar, o vínculo de UID será ativado.'
+        : '';
 
       setFeedback({
-        type: arbiter.linkedUid ? 'success' : 'warning',
-        text: arbiter.linkedUid
-          ? `Mesas ${minB} a ${maxB} atribuídas para ${arbiter.fullName}.`
-          : `Mesas ${minB} a ${maxB} atribuídas para ${arbiter.fullName}. Observação: este árbitro ainda não fez o 1º login; assim que entrar, o vínculo de UID será ativado.`,
+        type: arbiter.linkedUid && skippedAtLimit === 0 ? 'success' : 'warning',
+        text: `${arbiter.fullName} ${actionDesc}.${limitNote}${loginNote}`,
       });
     } catch (err) {
       setFeedback({
@@ -587,22 +623,52 @@ export function RoundSyncAndBoardsView() {
     }
   };
 
-  const handleAssignSingleBoard = async (match: MatchRecord, arbiterId: string) => {
-    if (!selectedTournament) return;
+  const handleAddArbiterToBoard = async (match: MatchRecord, arbiterId: string) => {
+    if (!selectedTournament || !arbiterId) return;
     const arbiter = arbiters.find((a) => a.id === arbiterId);
+    if (!arbiter) return;
+
+    const current = getMatchAssignedArbiters(match);
+    if (current.some((e) => e.id === arbiter.id)) return;
+    if (current.length >= MAX_ARBITERS_PER_BOARD) {
+      setFeedback({
+        type: 'warning',
+        text: `A mesa ${match.boardNumber} já atingiu o limite de ${MAX_ARBITERS_PER_BOARD} árbitros.`,
+      });
+      return;
+    }
+
+    const fields = buildMatchArbiterFields([...current, toArbiterEntry(arbiter)]);
     try {
       await writeBatch(db)
         .update(doc(db, 'tournaments', selectedTournament.id, 'matches', match.id), {
-          assignedArbiterId: arbiter ? arbiter.id : '',
-          assignedArbiterUid: arbiter?.linkedUid || '',
-          assignedArbiterName: arbiter ? arbiter.fullName.slice(0, 120) : '',
+          ...fields,
           updatedAt: serverTimestamp(),
         })
         .commit();
     } catch (err) {
       setFeedback({
         type: 'error',
-        text: formatReadableError(err, `Erro ao atribuir a mesa ${match.boardNumber}.`),
+        text: formatReadableError(err, `Erro ao atribuir árbitro à mesa ${match.boardNumber}.`),
+      });
+    }
+  };
+
+  const handleRemoveArbiterFromBoard = async (match: MatchRecord, arbiterId: string) => {
+    if (!selectedTournament) return;
+    const next = getMatchAssignedArbiters(match).filter((e) => e.id !== arbiterId);
+    const fields = buildMatchArbiterFields(next);
+    try {
+      await writeBatch(db)
+        .update(doc(db, 'tournaments', selectedTournament.id, 'matches', match.id), {
+          ...fields,
+          updatedAt: serverTimestamp(),
+        })
+        .commit();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: formatReadableError(err, `Erro ao remover árbitro da mesa ${match.boardNumber}.`),
       });
     }
   };
@@ -928,10 +994,26 @@ export function RoundSyncAndBoardsView() {
                 onClick={() => void handleAssignRange()}
                 className="w-full min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-[#0F1E36] hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 rounded-lg disabled:opacity-50 cursor-pointer"
               >
-                {assigningRange ? 'Aplicando...' : 'Atribuir intervalo'}
+                {assigningRange
+                  ? 'Aplicando...'
+                  : appendOnRangeAssign
+                    ? 'Adicionar ao intervalo'
+                    : 'Substituir no intervalo'}
               </button>
             </div>
           </div>
+
+          <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={appendOnRangeAssign}
+              onChange={(e) => setAppendOnRangeAssign(e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
+            />
+            <span>
+              Manter árbitros já atribuídos nas mesas (permite mais de um árbitro na mesma mesa)
+            </span>
+          </label>
         </div>
       )}
 
@@ -1029,61 +1111,106 @@ export function RoundSyncAndBoardsView() {
                   <th className="py-3 px-4">Brancas</th>
                   <th className="py-3 px-4">Negras</th>
                   <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4">Árbitro atribuído</th>
+                  <th className="py-3 px-4">Árbitros atribuídos</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {matches.map((m) => (
-                  <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="py-3 px-4 font-mono tabular-nums font-semibold">
-                      {String(m.boardNumber).padStart(2, '0')}
-                    </td>
-                    <td className="py-3 px-4">
-                      {m.whiteTitle ? (
-                        <span className="font-mono text-xs text-slate-500 mr-1">{m.whiteTitle}</span>
-                      ) : null}
-                      <span className="font-medium text-slate-900 dark:text-slate-100">
-                        {m.whitePlayerName}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4">
-                      {m.blackTitle ? (
-                        <span className="font-mono text-xs text-slate-500 mr-1">{m.blackTitle}</span>
-                      ) : null}
-                      <span className="font-medium text-slate-900 dark:text-slate-100">
-                        {m.blackPlayerName}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">
-                      {MATCH_STATUS_LABELS[m.status]}
-                      {m.submittedResult ? (
-                        <span className="font-mono font-semibold ml-1.5 text-slate-900 dark:text-slate-100">
-                          ({m.submittedResult})
+                {matches.map((m) => {
+                  const assignedList = getMatchAssignedArbiters(m);
+                  const availableArbiters = arbiters.filter(
+                    (a) => !assignedList.some((entry) => entry.id === a.id),
+                  );
+                  return (
+                    <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-3 px-4 font-mono tabular-nums font-semibold">
+                        {String(m.boardNumber).padStart(2, '0')}
+                      </td>
+                      <td className="py-3 px-4">
+                        {m.whiteTitle ? (
+                          <span className="font-mono text-xs text-slate-500 mr-1">{m.whiteTitle}</span>
+                        ) : null}
+                        <span className="font-medium text-slate-900 dark:text-slate-100">
+                          {m.whitePlayerName}
                         </span>
-                      ) : null}
-                    </td>
-                    <td className="py-3 px-4">
-                      {canManage ? (
-                        <select
-                          value={m.assignedArbiterId || ''}
-                          onChange={(e) => void handleAssignSingleBoard(m, e.target.value)}
-                          className="min-h-[36px] px-2.5 py-1 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg max-w-[220px]"
-                        >
-                          <option value="">Sem árbitro atribuído</option>
-                          {arbiters.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.fullName}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span className="text-xs text-slate-600 dark:text-slate-300">
-                          {m.assignedArbiterName || 'Não atribuída'}
+                      </td>
+                      <td className="py-3 px-4">
+                        {m.blackTitle ? (
+                          <span className="font-mono text-xs text-slate-500 mr-1">{m.blackTitle}</span>
+                        ) : null}
+                        <span className="font-medium text-slate-900 dark:text-slate-100">
+                          {m.blackPlayerName}
                         </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">
+                        {MATCH_STATUS_LABELS[m.status]}
+                        {m.submittedResult ? (
+                          <span className="font-mono font-semibold ml-1.5 text-slate-900 dark:text-slate-100">
+                            ({m.submittedResult})
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="py-3 px-4">
+                        {canManage ? (
+                          <div className="space-y-1.5 min-w-[200px] max-w-[280px]">
+                            {assignedList.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {assignedList.map((entry) => (
+                                  <span
+                                    key={entry.id}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+                                  >
+                                    <span className="truncate max-w-[140px]">{entry.name}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRemoveArbiterFromBoard(m, entry.id)}
+                                      title={`Remover ${entry.name} da mesa ${m.boardNumber}`}
+                                      aria-label={`Remover ${entry.name} da mesa ${m.boardNumber}`}
+                                      className="text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            {assignedList.length < MAX_ARBITERS_PER_BOARD &&
+                              availableArbiters.length > 0 && (
+                                <select
+                                  value=""
+                                  onChange={(e) => {
+                                    const nextId = e.target.value;
+                                    if (nextId) {
+                                      void handleAddArbiterToBoard(m, nextId);
+                                    }
+                                  }}
+                                  className="w-full min-h-[34px] px-2.5 py-1 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                                >
+                                  <option value="">
+                                    {assignedList.length === 0
+                                      ? 'Atribuir árbitro...'
+                                      : '+ Adicionar árbitro...'}
+                                  </option>
+                                  {availableArbiters.map((a) => (
+                                    <option key={a.id} value={a.id}>
+                                      {a.fullName}
+                                      {a.role === 'ARBITRO_AUXILIAR' && a.canAccessAllBoards
+                                        ? ' · todas as mesas'
+                                        : ''}
+                                      {!a.linkedUid ? ' · sem 1º login' : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-600 dark:text-slate-300">
+                            {formatMatchArbitersLabel(m) || 'Não atribuída'}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

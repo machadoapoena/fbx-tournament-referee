@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, limit, onSnapshot, or, query, where } from 'firebase/firestore';
 import { AppShell, type ActiveTab, type NavBadge } from './components/AppShell';
 import { ArbiterBoardsView, isNonPlayableMatch } from './components/ArbiterBoardsView';
 import { ArbitersView } from './components/ArbitersView';
@@ -20,6 +20,7 @@ import { TournamentsView } from './components/TournamentsView';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { TournamentDataProvider, useTournamentData } from './context/TournamentDataContext';
+import { isMatchAssignedToUid } from './lib/arbiterAssignments';
 import { db } from './lib/firebase';
 import { clearShowroomUrlParam, getInitialShowroomTournamentId } from './lib/showroomUrl';
 import type { MatchRecord } from './types/chessArbiter';
@@ -90,10 +91,20 @@ function ChessArbiterContent() {
       return;
     }
 
+    const hasAllBoardsAccess = Boolean(!canVerify && profile?.canAccessAllBoards);
     const matchesCol = collection(db, 'tournaments', activeTournamentId, 'matches');
     const q = canVerify
       ? query(matchesCol, where('status', '==', 'AGUARDANDO_CONFERENCIA'), limit(200))
-      : query(matchesCol, where('assignedArbiterUid', '==', user.uid), limit(200));
+      : hasAllBoardsAccess
+        ? query(matchesCol, where('status', '==', 'REJEITADO'), limit(200))
+        : query(
+            matchesCol,
+            or(
+              where('assignedArbiterUids', 'array-contains', user.uid),
+              where('assignedArbiterUid', '==', user.uid),
+            ),
+            limit(200),
+          );
 
     const unsubscribe = onSnapshot(
       q,
@@ -108,7 +119,12 @@ function ChessArbiterContent() {
           setRejectedBadgeCount(0);
         } else {
           const rejected = list.filter(
-            (m) => !isNonPlayableMatch(m) && m.status === 'REJEITADO',
+            (m) =>
+              !isNonPlayableMatch(m) &&
+              m.status === 'REJEITADO' &&
+              (!hasAllBoardsAccess ||
+                isMatchAssignedToUid(m, user.uid) ||
+                m.submittedBy === user.uid),
           ).length;
           setRejectedBadgeCount(rejected);
           setWaitingBadgeCount(0);
@@ -120,7 +136,15 @@ function ChessArbiterContent() {
     );
 
     return unsubscribe;
-  }, [authReady, user, profile?.active, activeTournamentId, canVerify, activeViewOwnsBadge]);
+  }, [
+    authReady,
+    user,
+    profile?.active,
+    profile?.canAccessAllBoards,
+    activeTournamentId,
+    canVerify,
+    activeViewOwnsBadge,
+  ]);
 
   const navBadges = useMemo<Partial<Record<ActiveTab, NavBadge>>>(() => {
     const badges: Partial<Record<ActiveTab, NavBadge>> = {};

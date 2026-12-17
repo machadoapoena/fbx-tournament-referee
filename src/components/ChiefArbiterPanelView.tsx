@@ -39,6 +39,7 @@ import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
 import { useTournamentData } from '../context/TournamentDataContext';
+import { formatMatchArbitersLabel, getMatchAssignedArbiters } from '../lib/arbiterAssignments';
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 import { exportMatchSlipsPdf, exportPairingsWallSheetPdf } from '../lib/printPdf';
@@ -418,8 +419,10 @@ export function ChiefArbiterPanelView({
   const arbiterOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const m of matches) {
-      if (m.assignedArbiterName) {
-        map.set(m.assignedArbiterName, m.assignedArbiterName);
+      for (const arb of getMatchAssignedArbiters(m)) {
+        if (arb.name) {
+          map.set(arb.name, arb.name);
+        }
       }
     }
     return Array.from(map.values()).sort();
@@ -460,8 +463,13 @@ export function ChiefArbiterPanelView({
         if (nonPlayable) return false;
         if (m.status !== statusFilter) return false;
       }
-      if (arbiterFilter !== 'ALL' && (m.assignedArbiterName || 'Sem árbitro') !== arbiterFilter) {
-        return false;
+      if (arbiterFilter !== 'ALL') {
+        const assignedNames = getMatchAssignedArbiters(m).map((a) => a.name);
+        if (arbiterFilter === 'Sem árbitro') {
+          if (assignedNames.length > 0) return false;
+        } else if (!assignedNames.includes(arbiterFilter)) {
+          return false;
+        }
       }
       if (bFilter && String(m.boardNumber) !== bFilter) return false;
       if (!q) return true;
@@ -837,7 +845,7 @@ export function ChiefArbiterPanelView({
       Negras: m.blackPlayerName,
       'FIDE Negras': m.blackFideId || '',
       Ocorrências: m.incidentNote || '',
-      'Enviado por': m.submittedByName || m.assignedArbiterName || '',
+      'Enviado por': m.submittedByName || formatMatchArbitersLabel(m) || '',
       'Aprovado por': m.approvedByName || '',
       'Aprovado em': formatExportTimestamp(m.approvedAt),
     }));
@@ -918,7 +926,8 @@ export function ChiefArbiterPanelView({
       const blackLabel = [m.blackTitle, m.blackPlayerName].filter(Boolean).join(' ');
       const rawScore = m.submittedResult || m.chessResultsResult || '';
       const pdfScore = rawScore.replace(/½/g, '1/2');
-      const arbiterLabel = m.approvedByName || m.submittedByName || m.assignedArbiterName || '—';
+      const arbiterLabel =
+        m.approvedByName || m.submittedByName || formatMatchArbitersLabel(m) || '—';
 
       return hasIncidents
         ? [
@@ -1918,7 +1927,10 @@ export function ChiefArbiterPanelView({
                     {/* Card Footer: Arbiter & Actions */}
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        Árbitro: <strong className="font-medium text-slate-700 dark:text-slate-300">{m.submittedByName || m.assignedArbiterName || '—'}</strong>
+                        Árbitro:{' '}
+                        <strong className="font-medium text-slate-700 dark:text-slate-300">
+                          {m.submittedByName || formatMatchArbitersLabel(m) || '—'}
+                        </strong>
                       </span>
 
                       <div className="inline-flex items-center gap-1 shrink-0">
@@ -2075,7 +2087,7 @@ export function ChiefArbiterPanelView({
                           </div>
                         </td>
                         <td className="py-3 px-3 text-xs text-slate-600 dark:text-slate-300">
-                          {m.submittedByName || m.assignedArbiterName || '—'}
+                          {m.submittedByName || formatMatchArbitersLabel(m) || '—'}
                         </td>
                         <td className="py-3 px-3 text-center">
                           <div className="inline-flex flex-col items-center gap-1">
@@ -2250,7 +2262,9 @@ export function ChiefArbiterPanelView({
                 <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800">
                   <span className="text-slate-500 dark:text-slate-400 block">Árbitro</span>
                   <span className="font-medium text-slate-900 dark:text-slate-100 mt-0.5 block truncate">
-                    {detailTarget.submittedByName || detailTarget.assignedArbiterName || 'Não atribuído'}
+                    {detailTarget.submittedByName ||
+                      formatMatchArbitersLabel(detailTarget) ||
+                      'Não atribuído'}
                   </span>
                 </div>
               </div>

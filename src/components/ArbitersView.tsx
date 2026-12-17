@@ -45,6 +45,7 @@ interface ArbiterFormState {
   phone: string;
   notes: string;
   active: boolean;
+  canAccessAllBoards: boolean;
   createAuthCredentials: boolean;
   initialPassword: string;
 }
@@ -59,6 +60,7 @@ const EMPTY_FORM: ArbiterFormState = {
   phone: '',
   notes: '',
   active: true,
+  canAccessAllBoards: false,
   createAuthCredentials: false,
   initialPassword: '',
 };
@@ -126,6 +128,8 @@ export function ArbitersView() {
       phone: arbiter.phone || '',
       notes: arbiter.notes || '',
       active: arbiter.active,
+      canAccessAllBoards:
+        arbiter.role === 'ARBITRO_AUXILIAR' ? Boolean(arbiter.canAccessAllBoards) : false,
       createAuthCredentials: false,
       initialPassword: '',
     });
@@ -169,6 +173,9 @@ export function ArbitersView() {
     setSaving(true);
     setFeedback(null);
 
+    const canAccessAllBoards =
+      form.role === 'ARBITRO_AUXILIAR' ? Boolean(form.canAccessAllBoards) : false;
+
     try {
       if (editingArbiter) {
         const updatePayload = {
@@ -181,6 +188,7 @@ export function ArbitersView() {
           phone,
           notes,
           active: form.active,
+          canAccessAllBoards,
           updatedAt: serverTimestamp(),
         };
         await updateDoc(doc(db, 'arbiters', editingArbiter.id), updatePayload);
@@ -194,6 +202,7 @@ export function ArbitersView() {
             federation,
             phone,
             active: form.active,
+            canAccessAllBoards,
             updatedAt: serverTimestamp(),
           });
         }
@@ -250,6 +259,7 @@ export function ArbitersView() {
         ...(phone ? { phone } : {}),
         ...(notes ? { notes } : {}),
         active: form.active,
+        canAccessAllBoards,
         ...(linkedUid ? { linkedUid } : {}),
         createdBy: user.uid,
         createdAt: serverTimestamp(),
@@ -270,6 +280,7 @@ export function ArbitersView() {
           ...(federation ? { federation } : {}),
           ...(phone ? { phone } : {}),
           active: form.active,
+          canAccessAllBoards,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -559,7 +570,12 @@ export function ArbitersView() {
                       )}
                     </td>
                     <td className="py-3 px-4 text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                      {ROLE_LABELS[arb.role]}
+                      <div>{ROLE_LABELS[arb.role]}</div>
+                      {arb.role === 'ARBITRO_AUXILIAR' && arb.canAccessAllBoards && (
+                        <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 mt-0.5">
+                          Todas as mesas
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 font-mono text-xs text-slate-600 dark:text-slate-300 tabular-nums">
                       {arb.fideId || '—'}
@@ -649,6 +665,9 @@ export function ArbitersView() {
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       {ROLE_LABELS[arb.role]} · {arb.active ? 'Ativo' : 'Inativo'}
+                      {arb.role === 'ARBITRO_AUXILIAR' && arb.canAccessAllBoards
+                        ? ' · Todas as mesas'
+                        : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-1">
@@ -770,7 +789,15 @@ export function ArbitersView() {
                   </label>
                   <select
                     value={form.role}
-                    onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as UserRole }))}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as UserRole;
+                      setForm((f) => ({
+                        ...f,
+                        role: nextRole,
+                        canAccessAllBoards:
+                          nextRole === 'ARBITRO_AUXILIAR' ? f.canAccessAllBoards : false,
+                      }));
+                    }}
                     className="w-full min-h-[42px] px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200"
                   >
                     <option value="ARBITRO_AUXILIAR">Árbitro Auxiliar</option>
@@ -865,6 +892,25 @@ export function ArbitersView() {
                   Cadastro ativo (permite acesso ao sistema)
                 </span>
               </label>
+
+              {form.role === 'ARBITRO_AUXILIAR' && (
+                <label className="flex items-start gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.canAccessAllBoards}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, canAccessAllBoards: e.target.checked }))
+                    }
+                    className="w-4 h-4 mt-0.5 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
+                  />
+                  <span className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    <strong className="text-slate-900 dark:text-slate-100 block">
+                      Permitir acesso a qualquer mesa (árbitro volante)
+                    </strong>
+                    Quando ativo, este árbitro pode visualizar e lançar resultados em qualquer mesa da rodada, além das mesas atribuídas diretamente a ele.
+                  </span>
+                </label>
+              )}
 
               {!editingArbiter && (
                 <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">

@@ -23,6 +23,7 @@ export interface UserProfile {
   federation?: string;
   phone?: string;
   active: boolean;
+  canAccessAllBoards?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -38,6 +39,7 @@ export interface ArbiterRecord {
   phone?: string;
   notes?: string;
   active: boolean;
+  canAccessAllBoards?: boolean;
   linkedUid?: string;
   createdBy: string;
   createdAt?: unknown;
@@ -213,6 +215,9 @@ export interface MatchRecord {
   assignedArbiterId?: string;
   assignedArbiterUid?: string;
   assignedArbiterName?: string;
+  assignedArbiterIds?: string[];
+  assignedArbiterUids?: string[];
+  assignedArbiterNames?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }

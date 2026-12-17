@@ -15,6 +15,7 @@
         "federation": { "type": "string", "maxLength": 10 },
         "phone": { "type": "string", "maxLength": 30 },
         "active": { "type": "boolean" },
+        "canAccessAllBoards": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -35,6 +36,7 @@
         "phone": { "type": "string", "maxLength": 30 },
         "notes": { "type": "string", "maxLength": 400 },
         "active": { "type": "boolean" },
+        "canAccessAllBoards": { "type": "boolean" },
         "linkedUid": { "type": "string", "maxLength": 128 },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -139,6 +141,9 @@
         "assignedArbiterId": { "type": "string", "maxLength": 128 },
         "assignedArbiterUid": { "type": "string", "maxLength": 128 },
         "assignedArbiterName": { "type": "string", "maxLength": 120 },
+        "assignedArbiterIds": { "type": "array", "items": { "type": "string" } },
+        "assignedArbiterUids": { "type": "array", "items": { "type": "string" } },
+        "assignedArbiterNames": { "type": "array", "items": { "type": "string" } },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

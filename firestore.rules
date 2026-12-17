@@ -58,10 +58,27 @@ service cloud.firestore {
       );
     }
 
+    function hasGlobalBoardAccess() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+        && 'canAccessAllBoards' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.canAccessAllBoards == true;
+    }
+
+    function isAssignedArbiter(matchData) {
+      return ('assignedArbiterUid' in matchData && matchData.assignedArbiterUid == request.auth.uid)
+        || ('assignedArbiterUids' in matchData && request.auth.uid in matchData.assignedArbiterUids);
+    }
+
+    function canOperateBoard(matchData) {
+      return isAssignedArbiter(matchData) || hasGlobalBoardAccess();
+    }
+
     // Validation Blueprints
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'arbiterId', 'fideId', 'title', 'federation', 'phone', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'arbiterId', 'fideId', 'title', 'federation', 'phone', 'active', 'canAccessAllBoards', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
@@ -72,13 +89,14 @@ service cloud.firestore {
         && (!('federation' in data) || (data.federation is string && data.federation.size() <= 10))
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
         && data.active is bool
+        && (!('canAccessAllBoards' in data) || data.canAccessAllBoards is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidArbiter(data) {
       return data.keys().hasAll(['fullName', 'email', 'role', 'active', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'fullName', 'email', 'role', 'title', 'fideId', 'federation', 'phone', 'notes', 'active', 'linkedUid', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'fullName', 'email', 'role', 'title', 'fideId', 'federation', 'phone', 'notes', 'active', 'canAccessAllBoards', 'linkedUid', 'createdBy', 'createdAt', 'updatedAt'])
         && (!('id' in data) || isValidId(data.id))
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
@@ -89,6 +107,7 @@ service cloud.firestore {
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
         && data.active is bool
+        && (!('canAccessAllBoards' in data) || data.canAccessAllBoards is bool)
         && (!('linkedUid' in data) || (data.linkedUid is string && data.linkedUid.size() <= 128))
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
@@ -159,6 +178,7 @@ service cloud.firestore {
           'chessResultsResult', 'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
           'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason', 'incidentNote',
           'assignedArbiterId', 'assignedArbiterUid', 'assignedArbiterName',
+          'assignedArbiterIds', 'assignedArbiterUids', 'assignedArbiterNames',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -189,6 +209,9 @@ service cloud.firestore {
         && (!('assignedArbiterId' in data) || (data.assignedArbiterId is string && data.assignedArbiterId.size() <= 128))
         && (!('assignedArbiterUid' in data) || (data.assignedArbiterUid is string && data.assignedArbiterUid.size() <= 128))
         && (!('assignedArbiterName' in data) || (data.assignedArbiterName is string && data.assignedArbiterName.size() <= 120))
+        && (!('assignedArbiterIds' in data) || (data.assignedArbiterIds is list && data.assignedArbiterIds.size() <= 10 && (data.assignedArbiterIds.size() == 0 || data.assignedArbiterIds[0] is string)))
+        && (!('assignedArbiterUids' in data) || (data.assignedArbiterUids is list && data.assignedArbiterUids.size() <= 10 && (data.assignedArbiterUids.size() == 0 || data.assignedArbiterUids[0] is string)))
+        && (!('assignedArbiterNames' in data) || (data.assignedArbiterNames is list && data.assignedArbiterNames.size() <= 10 && (data.assignedArbiterNames.size() == 0 || data.assignedArbiterNames[0] is string)))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -243,6 +266,7 @@ service cloud.firestore {
             && incoming().email == request.auth.token.email
             && incoming().role == 'ARBITRO_AUXILIAR'
             && incoming().active == false
+            && (!('canAccessAllBoards' in incoming()) || incoming().canAccessAllBoards == false)
           )
           || (
             userId == request.auth.uid
@@ -253,6 +277,17 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data.email == request.auth.token.email
             && get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data.role == incoming().role
             && get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data.active == incoming().active
+            && (
+              !('canAccessAllBoards' in incoming())
+              || (
+                'canAccessAllBoards' in get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data
+                && incoming().canAccessAllBoards == get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data.canAccessAllBoards
+              )
+              || (
+                !('canAccessAllBoards' in get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data)
+                && incoming().canAccessAllBoards == false
+              )
+            )
           )
         );
 
@@ -264,7 +299,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'arbiterId', 'fideId', 'title', 'federation', 'phone', 'active', 'updatedAt']))
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'arbiterId', 'fideId', 'title', 'federation', 'phone', 'active', 'canAccessAllBoards', 'updatedAt']))
           || (userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'updatedAt']))
         );
 
@@ -290,7 +325,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'role', 'title', 'fideId', 'federation', 'phone', 'notes', 'active', 'linkedUid', 'updatedAt']))
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'role', 'title', 'fideId', 'federation', 'phone', 'notes', 'active', 'canAccessAllBoards', 'linkedUid', 'updatedAt']))
           || (
             existing().email == request.auth.token.email
             && incoming().linkedUid == request.auth.uid
@@ -430,13 +465,14 @@ service cloud.firestore {
                 'blackPlayerId', 'blackPlayerName', 'blackTitle', 'blackFideId', 'blackRating',
                 'chessResultsResult', 'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
                 'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason', 'incidentNote',
-                'assignedArbiterId', 'assignedArbiterUid', 'assignedArbiterName', 'updatedAt'
+                'assignedArbiterId', 'assignedArbiterUid', 'assignedArbiterName',
+                'assignedArbiterIds', 'assignedArbiterUids', 'assignedArbiterNames', 'updatedAt'
               ])
             )
             ||
-            // Tier 2: Auxiliary Arbiter assigned to this board can submit or correct non-approved results
+            // Tier 2: Auxiliary Arbiter (assigned to this board or with global board access) can submit or correct non-approved results
             (
-              existing().assignedArbiterUid == request.auth.uid
+              canOperateBoard(existing())
               && existing().status != 'APROVADO'
               && incoming().status == 'AGUARDANDO_CONFERENCIA'
               && incoming().submittedBy == request.auth.uid
@@ -447,9 +483,9 @@ service cloud.firestore {
               ])
             )
             ||
-            // Tier 2b: Auxiliary Arbiter assigned to this board can add or update incidentNote on non-approved boards
+            // Tier 2b: Auxiliary Arbiter (assigned to this board or with global board access) can add or update incidentNote on non-approved boards
             (
-              existing().assignedArbiterUid == request.auth.uid
+              canOperateBoard(existing())
               && existing().status != 'APROVADO'
               && incoming().status == existing().status
               && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -457,9 +493,9 @@ service cloud.firestore {
               ])
             )
             ||
-            // Tier 2c: Auxiliary Arbiter assigned to this board can undo their own unapproved submission back to PENDENTE or REJEITADO
+            // Tier 2c: Auxiliary Arbiter (assigned to this board or with global board access) can undo their own unapproved submission back to PENDENTE or REJEITADO
             (
-              existing().assignedArbiterUid == request.auth.uid
+              canOperateBoard(existing())
               && existing().status == 'AGUARDANDO_CONFERENCIA'
               && existing().submittedBy == request.auth.uid
               && (
@@ -494,7 +530,7 @@ service cloud.firestore {
           && (
             isAdmin()
             || isChiefArbiterUser()
-            || get(/databases/$(database)/documents/tournaments/$(tournamentId)/matches/$(incoming().matchId)).data.assignedArbiterUid == request.auth.uid
+            || canOperateBoard(get(/databases/$(database)/documents/tournaments/$(tournamentId)/matches/$(incoming().matchId)).data)
           );
 
         allow update: if false;

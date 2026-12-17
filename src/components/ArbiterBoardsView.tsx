@@ -4,6 +4,7 @@ import {
   doc,
   limit,
   onSnapshot,
+  or,
   query,
   serverTimestamp,
   where,
@@ -25,6 +26,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTournamentData } from '../context/TournamentDataContext';
+import {
+  formatMatchArbitersLabel,
+  getMatchAssignedArbiters,
+  isMatchAssignedToUid,
+} from '../lib/arbiterAssignments';
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 import {
@@ -210,6 +216,8 @@ export function ArbiterBoardsView({
 }: ArbiterBoardsViewProps = {}) {
   const { user, profile, authReady } = useAuth();
   const isAuxiliary = profile?.role === 'ARBITRO_AUXILIAR';
+  const hasGlobalBoardAccess = Boolean(isAuxiliary && profile?.canAccessAllBoards);
+  const loadAllRoundBoards = !isAuxiliary || hasGlobalBoardAccess;
 
   const { tournaments, tournamentsError } = useTournamentData();
   const [selectedTournamentId, setSelectedTournamentId] = useState(activeTournamentId || '');
@@ -230,6 +238,7 @@ export function ArbiterBoardsView({
 
   const [matches, setMatches] = useState<MatchRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [boardScope, setBoardScope] = useState<'ALL' | 'ASSIGNED'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDENTE' | 'ENVIADO' | 'REJEITADO'>('ALL');
   const [playerSearch, setPlayerSearch] = useState('');
 
@@ -327,15 +336,15 @@ export function ArbiterBoardsView({
     setNewlyChangedMap({});
     prevBoardStatusRef.current = null;
     const path = `tournaments/${selectedTournamentId}/matches`;
-    const q = isAuxiliary
-      ? query(
-          collection(db, 'tournaments', selectedTournamentId, 'matches'),
-          where('assignedArbiterUid', '==', user.uid),
-          limit(300),
-        )
+    const matchesCol = collection(db, 'tournaments', selectedTournamentId, 'matches');
+    const q = loadAllRoundBoards
+      ? query(matchesCol, where('roundNumber', '==', selectedRound), limit(300))
       : query(
-          collection(db, 'tournaments', selectedTournamentId, 'matches'),
-          where('roundNumber', '==', selectedRound),
+          matchesCol,
+          or(
+            where('assignedArbiterUids', 'array-contains', user.uid),
+            where('assignedArbiterUid', '==', user.uid),
+          ),
           limit(300),
         );
 
@@ -347,7 +356,12 @@ export function ArbiterBoardsView({
           id: d.id,
         }));
         const rejectedCount = allDocs.filter(
-          (m) => !isNonPlayableMatch(m) && m.status === 'REJEITADO',
+          (m) =>
+            !isNonPlayableMatch(m) &&
+            m.status === 'REJEITADO' &&
+            (!hasGlobalBoardAccess ||
+              isMatchAssignedToUid(m, user.uid) ||
+              m.submittedBy === user.uid),
         ).length;
         onRejectedCountChangeRef.current?.(rejectedCount);
 
@@ -408,27 +422,40 @@ export function ArbiterBoardsView({
     );
 
     return unsubscribe;
-  }, [authReady, user, profile, isAuxiliary, selectedTournamentId, selectedRound]);
+  }, [
+    authReady,
+    user,
+    profile,
+    loadAllRoundBoards,
+    hasGlobalBoardAccess,
+    selectedTournamentId,
+    selectedRound,
+  ]);
 
   const roundOptions = useMemo(() => {
     const count = Math.max(selectedTournament?.roundsCount || 6, 1);
     return Array.from({ length: count }, (_, i) => i + 1);
   }, [selectedTournament?.roundsCount]);
 
+  const scopedMatches = useMemo(() => {
+    if (!hasGlobalBoardAccess || boardScope === 'ALL' || !user) return matches;
+    return matches.filter((m) => isMatchAssignedToUid(m, user.uid));
+  }, [matches, hasGlobalBoardAccess, boardScope, user]);
+
   // BYE and Not Paired matches do not count toward pending or approval totals
   const metrics = useMemo(() => {
-    const countable = matches.filter((m) => !isNonPlayableMatch(m));
+    const countable = scopedMatches.filter((m) => !isNonPlayableMatch(m));
     const total = countable.length;
     const pending = countable.filter((m) => m.status === 'PENDENTE').length;
     const waiting = countable.filter((m) => m.status === 'AGUARDANDO_CONFERENCIA').length;
     const approved = countable.filter((m) => m.status === 'APROVADO').length;
     const rejected = countable.filter((m) => m.status === 'REJEITADO').length;
     return { total, pending, waiting, approved, rejected };
-  }, [matches]);
+  }, [scopedMatches]);
 
   const visibleMatches = useMemo(() => {
     const q = playerSearch.trim().toLowerCase();
-    return matches.filter((m) => {
+    return scopedMatches.filter((m) => {
       const nonPlayable = isNonPlayableMatch(m);
       if (statusFilter === 'PENDENTE' && (nonPlayable || m.status !== 'PENDENTE')) return false;
       if (
@@ -446,7 +473,7 @@ export function ArbiterBoardsView({
         String(m.boardNumber).includes(q)
       );
     });
-  }, [matches, statusFilter, playerSearch]);
+  }, [scopedMatches, statusFilter, playerSearch]);
 
   const handleConfirmSend = async (
     match: MatchRecord,
@@ -729,7 +756,11 @@ export function ArbiterBoardsView({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
             <h1 className="font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
-              {isAuxiliary ? 'Minhas Mesas' : 'Lançamento Rápido de Resultados'}
+              {isAuxiliary
+                ? hasGlobalBoardAccess
+                  ? 'Mesas da Rodada (Acesso Livre)'
+                  : 'Minhas Mesas'
+                : 'Lançamento Rápido de Resultados'}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {quickTapMode
@@ -867,11 +898,38 @@ export function ArbiterBoardsView({
           />
         </div>
 
+        {hasGlobalBoardAccess && (
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setBoardScope('ALL')}
+              className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                boardScope === 'ALL'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Todas da rodada ({matches.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setBoardScope('ASSIGNED')}
+              className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                boardScope === 'ASSIGNED'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Atribuídas a mim ({user ? matches.filter((m) => isMatchAssignedToUid(m, user.uid)).length : 0})
+            </button>
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg overflow-x-auto">
             {(
               [
-                { id: 'ALL', label: `Todas (${matches.length})` },
+                { id: 'ALL', label: `Todas (${scopedMatches.length})` },
                 { id: 'PENDENTE', label: `Pendentes (${metrics.pending})` },
                 { id: 'ENVIADO', label: `Enviadas (${metrics.waiting + metrics.approved})` },
                 { id: 'REJEITADO', label: `Rejeitadas (${metrics.rejected})` },
@@ -975,15 +1033,19 @@ export function ArbiterBoardsView({
       ) : visibleMatches.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-2">
           <p className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-            {matches.length === 0
-              ? isAuxiliary
+            {scopedMatches.length === 0
+              ? isAuxiliary && (!hasGlobalBoardAccess || boardScope === 'ASSIGNED')
                 ? `Nenhuma mesa atribuída a você na Rodada ${selectedRound}`
                 : `Nenhuma mesa sincronizada na Rodada ${selectedRound}`
               : 'Nenhuma mesa encontrada com o filtro ou busca atual'}
           </p>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            {matches.length === 0 && isAuxiliary
-              ? 'Aguarde o administrador distribuir as mesas da rodada para o seu usuário.'
+            {scopedMatches.length === 0 &&
+            isAuxiliary &&
+            (!hasGlobalBoardAccess || boardScope === 'ASSIGNED')
+              ? hasGlobalBoardAccess
+                ? 'Você pode alternar para "Todas da rodada" acima para lançar resultados em qualquer mesa.'
+                : 'Aguarde o administrador distribuir as mesas da rodada para o seu usuário.'
               : 'Tente outro nome de jogador ou limpe os filtros.'}
           </p>
         </div>
@@ -1001,6 +1063,8 @@ export function ArbiterBoardsView({
               : getPlayerOutcomes(effectiveResult);
 
             const newlyChanged = newlyChangedMap[match.id];
+            const assignedList = getMatchAssignedArbiters(match);
+            const assignedLabel = formatMatchArbitersLabel(match);
 
             return (
               <div
@@ -1020,6 +1084,11 @@ export function ArbiterBoardsView({
                       <ChessBoardIcon className="w-4 h-4 shrink-0" />
                       MESA {String(match.boardNumber).padStart(2, '0')}
                     </span>
+                    {assignedLabel && (loadAllRoundBoards || assignedList.length > 1) && (
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[190px]">
+                        · {assignedLabel}
+                      </span>
+                    )}
                     {newlyChanged === 'REJEITADO' && (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide bg-red-600 text-white">
                         Nova rejeição

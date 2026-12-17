@@ -14,6 +14,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -111,6 +112,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ...(arbiterData.federation ? { federation: arbiterData.federation } : {}),
           ...(arbiterData.phone ? { phone: arbiterData.phone } : {}),
           active: arbiterData.active,
+          canAccessAllBoards:
+            arbiterData.role === 'ARBITRO_AUXILIAR'
+              ? Boolean(arbiterData.canAccessAllBoards)
+              : false,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
@@ -165,6 +170,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     return unsubscribe;
   }, [syncUserProfile]);
+
+  useEffect(() => {
+    if (!user || !user.emailVerified || !profile?.uid || profile.uid !== user.uid) {
+      return;
+    }
+
+    const userDocRef = doc(db, 'users', user.uid);
+    const unsubscribe = onSnapshot(
+      userDocRef,
+      (snap) => {
+        if (snap.exists()) {
+          setProfile(snap.data() as UserProfile);
+        }
+      },
+      () => {
+        // Keep current profile state on transient listener issues
+      },
+    );
+
+    return unsubscribe;
+  }, [user, profile?.uid]);
 
   const signInWithEmail = async (email: string, password: string) => {
     await signInWithEmailAndPassword(auth, email.trim(), password);
