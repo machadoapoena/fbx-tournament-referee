@@ -492,7 +492,7 @@ export function ShowroomModal({
       className={`fixed inset-0 z-50 flex items-center justify-center ${
         isTvMode
           ? 'bg-slate-950 p-0'
-          : 'bg-slate-950/75 backdrop-blur-xs p-3 sm:p-6'
+          : 'bg-slate-950/75 backdrop-blur-xs p-2 sm:p-6'
       }`}
     >
       <div
@@ -500,39 +500,39 @@ export function ShowroomModal({
         className={
           isTvMode
             ? 'w-screen h-screen bg-slate-950 text-white flex flex-col overflow-hidden'
-            : 'max-w-7xl w-full max-h-[94vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden'
+            : 'max-w-7xl w-full max-h-[96vh] sm:max-h-[94vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden'
         }
       >
         {/* Modal / TV Header */}
         <div
           className={
             isTvMode
-              ? 'px-6 py-3.5 border-b border-slate-800/90 flex items-center justify-between gap-4 bg-slate-950 shrink-0'
-              : 'px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3 bg-slate-50/80 dark:bg-slate-950/70 shrink-0'
+              ? 'px-4 py-3 sm:px-6 sm:py-3.5 border-b border-slate-800/90 flex flex-col gap-2.5 bg-slate-950 shrink-0'
+              : 'px-3.5 py-3 sm:px-5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-2.5 sm:gap-3 bg-slate-50/80 dark:bg-slate-950/70 shrink-0'
           }
         >
-          <div className="flex items-center justify-between gap-4 w-full">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-start sm:items-center justify-between gap-2.5 sm:gap-4 w-full">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
                 {isTvMode ? (
                   <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                     Ao vivo
                   </span>
                 ) : (
-                  <MonitorPlay className="w-5 h-5 text-[#0F1E36] dark:text-slate-100 shrink-0" />
+                  <MonitorPlay className="w-4 h-4 sm:w-5 sm:h-5 text-[#0F1E36] dark:text-slate-100 shrink-0" />
                 )}
                 <h2
                   className={`font-display font-bold truncate ${
                     isTvMode
-                      ? 'text-xl sm:text-2xl text-white'
-                      : 'text-lg text-slate-900 dark:text-slate-100'
+                      ? 'text-lg sm:text-2xl text-white'
+                      : 'text-base sm:text-lg text-slate-900 dark:text-slate-100'
                   }`}
                 >
                   {activeTournamentName}
                 </h2>
                 <span
-                  className={`px-2.5 py-0.5 rounded-md text-xs font-mono font-semibold ${
+                  className={`hidden sm:inline-flex shrink-0 px-2.5 py-0.5 rounded-md text-xs font-mono font-semibold whitespace-nowrap ${
                     isTvMode
                       ? 'bg-slate-800 text-white border border-slate-700'
                       : 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900'
@@ -542,20 +542,27 @@ export function ShowroomModal({
                 </span>
               </div>
               <p
-                className={`text-xs mt-0.5 ${
+                className={`text-[11px] sm:text-xs mt-0.5 truncate tabular-nums ${
                   isTvMode ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                {isTvMode ? 'Modo TV' : 'Showroom ao vivo'} · {metrics.approved}/{metrics.total} mesas aprovadas ({metrics.completionPct}%)
+                <span className="sm:hidden">
+                  {isTvMode ? 'TV' : 'Ao vivo'} · R{activeRoundNumber} · {metrics.approved}/
+                  {metrics.total} aprovadas ({metrics.completionPct}%)
+                </span>
+                <span className="hidden sm:inline">
+                  {isTvMode ? 'Modo TV' : 'Showroom ao vivo'} · {metrics.approved}/{metrics.total}{' '}
+                  mesas aprovadas ({metrics.completionPct}%)
+                </span>
               </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-              {/* View Mode Switcher: Mesas & Placar vs Classificação */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Desktop View Mode Switcher */}
               <div
                 role="tablist"
                 aria-label="Modo de exibição do Showroom"
-                className={`inline-flex items-center p-1 rounded-lg border ${
+                className={`hidden md:inline-flex items-center p-1 rounded-lg border ${
                   isTvMode
                     ? 'bg-slate-900 border-slate-700'
                     : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
@@ -566,7 +573,7 @@ export function ShowroomModal({
                   role="tab"
                   aria-selected={viewTab === 'BOARDS'}
                   onClick={() => setViewTab('BOARDS')}
-                  className={`min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     viewTab === 'BOARDS'
                       ? isTvMode
                         ? 'bg-white text-slate-950'
@@ -584,7 +591,7 @@ export function ShowroomModal({
                   role="tab"
                   aria-selected={viewTab === 'STANDINGS'}
                   onClick={() => setViewTab('STANDINGS')}
-                  className={`min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     viewTab === 'STANDINGS'
                       ? isTvMode
                         ? 'bg-white text-slate-950'
@@ -604,13 +611,16 @@ export function ShowroomModal({
                   type="button"
                   onClick={() => setTvAutoRotateTabs((prev) => !prev)}
                   title="Alternar automaticamente entre Mesas e Classificação a cada 18 segundos"
-                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                  className={`min-h-[40px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
                     tvAutoRotateTabs
                       ? 'bg-emerald-600/25 border-emerald-500/60 text-emerald-200'
                       : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
                   }`}
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${tvAutoRotateTabs ? 'animate-spin' : ''}`} style={tvAutoRotateTabs ? { animationDuration: '6s' } : undefined} />
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${tvAutoRotateTabs ? 'animate-spin' : ''}`}
+                    style={tvAutoRotateTabs ? { animationDuration: '6s' } : undefined}
+                  />
                   <span className="hidden md:inline">
                     {tvAutoRotateTabs ? 'Alternando TV' : 'Alternar telas'}
                   </span>
@@ -620,21 +630,22 @@ export function ShowroomModal({
               <button
                 type="button"
                 onClick={() => void (isTvMode ? exitTvMode() : enterTvMode())}
+                aria-label={isTvMode ? 'Sair do Modo TV' : 'Abrir em Modo TV'}
                 title={isTvMode ? 'Sair do Modo TV (Esc)' : 'Abrir em Tela Cheia (Modo TV)'}
                 className={
                   isTvMode
-                    ? 'min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 cursor-pointer'
-                    : 'min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer'
+                    ? 'min-h-[40px] min-w-[40px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 cursor-pointer whitespace-nowrap'
+                    : 'min-h-[40px] min-w-[40px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer whitespace-nowrap'
                 }
               >
                 {isTvMode ? (
                   <>
-                    <Minimize2 className="w-4 h-4" />
+                    <Minimize2 className="w-4 h-4 shrink-0" />
                     <span className="hidden sm:inline">Sair do Modo TV</span>
                   </>
                 ) : (
                   <>
-                    <Maximize2 className="w-4 h-4" />
+                    <Maximize2 className="w-4 h-4 shrink-0" />
                     <span className="hidden sm:inline">Modo TV</span>
                   </>
                 )}
@@ -645,7 +656,7 @@ export function ShowroomModal({
                   type="button"
                   onClick={onClose}
                   aria-label="Fechar Showroom"
-                  className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  className="min-h-[40px] min-w-[40px] sm:min-h-[38px] sm:min-w-[38px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -653,9 +664,57 @@ export function ShowroomModal({
             </div>
           </div>
 
+          {/* Mobile / Tablet Full-Width View Switcher */}
+          <div
+            role="tablist"
+            aria-label="Modo de exibição do Showroom"
+            className={`md:hidden grid grid-cols-2 gap-1 p-1 rounded-lg border w-full ${
+              isTvMode
+                ? 'bg-slate-900 border-slate-700'
+                : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewTab === 'BOARDS'}
+              onClick={() => setViewTab('BOARDS')}
+              className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                viewTab === 'BOARDS'
+                  ? isTvMode
+                    ? 'bg-white text-slate-950'
+                    : 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
+                  : isTvMode
+                    ? 'text-slate-300 hover:text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <MonitorPlay className="w-3.5 h-3.5 shrink-0" />
+              <span>Mesas</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewTab === 'STANDINGS'}
+              onClick={() => setViewTab('STANDINGS')}
+              className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                viewTab === 'STANDINGS'
+                  ? isTvMode
+                    ? 'bg-white text-slate-950'
+                    : 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
+                  : isTvMode
+                    ? 'text-slate-300 hover:text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Trophy className="w-3.5 h-3.5 shrink-0" />
+              <span>Classificação</span>
+            </button>
+          </div>
+
           {allowSelection && !isTvMode && (
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-1">
-              <div className="sm:col-span-8">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-12 gap-2 sm:gap-3">
+              <div className="sm:col-span-8 min-w-0">
                 <label htmlFor="showroom-tournament" className="sr-only">
                   Selecionar torneio
                 </label>
@@ -667,7 +726,7 @@ export function ShowroomModal({
                     setSelectedRound(1);
                   }}
                   disabled={loadingTournaments || tournaments.length === 0}
-                  className="w-full min-h-[40px] px-3 py-2 text-xs sm:text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200"
+                  className="w-full min-h-[40px] px-2.5 sm:px-3 py-2 text-xs sm:text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200 truncate"
                 >
                   {tournaments.length === 0 && (
                     <option value="">
@@ -682,7 +741,7 @@ export function ShowroomModal({
                 </select>
               </div>
 
-              <div className="sm:col-span-4">
+              <div className="w-28 sm:w-full sm:col-span-4">
                 <label htmlFor="showroom-round" className="sr-only">
                   Selecionar rodada
                 </label>
@@ -691,7 +750,7 @@ export function ShowroomModal({
                   value={selectedRound}
                   onChange={(e) => setSelectedRound(Number(e.target.value))}
                   disabled={!selectedTournamentId}
-                  className="w-full min-h-[40px] px-3 py-2 text-xs sm:text-sm font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200"
+                  className="w-full min-h-[40px] px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200"
                 >
                   {roundOptions.map((r) => (
                     <option key={r} value={r}>
