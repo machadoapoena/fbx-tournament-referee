@@ -16,6 +16,8 @@ import {
   CircleDashed,
   Clock,
   Globe,
+  LayoutGrid,
+  List,
   Maximize2,
   Minimize2,
   MinusCircle,
@@ -30,14 +32,15 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { db } from '../lib/firebase';
 import { formatReadableError } from '../lib/firestoreErrors';
+import { getPlayerOutcomes, isNonPlayableMatch } from '../lib/matchOutcomes';
 import {
   MATCH_STATUS_LABELS,
   type ImportedStandingsResponse,
   type MatchRecord,
   type TournamentRecord,
 } from '../types/chessArbiter';
-import { getPlayerOutcomes, isNonPlayableMatch, PlayerOutcomeTag } from './ArbiterBoardsView';
 import { ChessPawnIcon } from './ChessEmblem';
+import { PlayerOutcomeTag } from './PlayerOutcomeTag';
 
 interface ShowroomModalProps {
   open: boolean;
@@ -48,6 +51,14 @@ interface ShowroomModalProps {
   matches?: MatchRecord[];
   allowSelection?: boolean;
   initialTournamentId?: string;
+}
+
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
 }
 
 export function ShowroomModal({
@@ -66,6 +77,9 @@ export function ShowroomModal({
   const [isPaused, setIsPaused] = useState(false);
   const [isTvMode, setIsTvMode] = useState(false);
   const [tvAutoRotateTabs, setTvAutoRotateTabs] = useState(false);
+  const [boardSearch, setBoardSearch] = useState('');
+  const [boardStatusFilter, setBoardStatusFilter] = useState<'ALL' | 'IN_PROGRESS' | 'APPROVED'>('ALL');
+  const [boardLayout, setBoardLayout] = useState<'GRID' | 'LIST'>('GRID');
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nativeFullscreenRef = useRef(false);
 
@@ -426,9 +440,68 @@ export function ShowroomModal({
     }
   }, [isTvMode, tvAutoRotateTabs]);
 
+  const slideIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    showroomSlides.forEach((slide, idx) => {
+      map.set(slide.id, idx);
+    });
+    return map;
+  }, [showroomSlides]);
+
+  const boardCounts = useMemo(() => {
+    let inProgress = 0;
+    let approved = 0;
+    for (const m of activeMatches) {
+      if (isNonPlayableMatch(m)) continue;
+      if (m.status === 'APROVADO') {
+        approved += 1;
+      } else {
+        inProgress += 1;
+      }
+    }
+    return {
+      all: activeMatches.length,
+      inProgress,
+      approved,
+    };
+  }, [activeMatches]);
+
+  const filteredBoardMatches = useMemo(() => {
+    const rawTerm = normalizeSearchText(boardSearch);
+    const boardQuery = rawTerm.startsWith('mesa ') ? rawTerm.slice(5).trim() : rawTerm;
+    const isNumericQuery = /^\d+$/.test(boardQuery);
+    const numericBoardQuery = isNumericQuery ? String(Number(boardQuery)) : '';
+
+    return activeMatches.filter((m) => {
+      const nonPlayable = isNonPlayableMatch(m);
+      if (boardStatusFilter === 'IN_PROGRESS' && (nonPlayable || m.status === 'APROVADO')) {
+        return false;
+      }
+      if (boardStatusFilter === 'APPROVED' && (nonPlayable || m.status !== 'APROVADO')) {
+        return false;
+      }
+
+      if (!rawTerm) return true;
+
+      if (isNumericQuery) {
+        const boardStr = String(m.boardNumber);
+        const paddedBoard = boardStr.padStart(2, '0');
+        if (boardStr === numericBoardQuery || paddedBoard.includes(boardQuery)) {
+          return true;
+        }
+      }
+
+      const white = normalizeSearchText(m.whitePlayerName || '');
+      const black = normalizeSearchText(m.blackPlayerName || '');
+      return white.includes(rawTerm) || black.includes(rawTerm);
+    });
+  }, [activeMatches, boardStatusFilter, boardSearch]);
+
   useEffect(() => {
     setCarouselIndex(0);
     setStandingsPage(0);
+    setBoardSearch('');
+    setBoardStatusFilter('ALL');
   }, [open, selectedTournamentId, activeRoundNumber]);
 
   useEffect(() => {
@@ -1246,59 +1319,270 @@ export function ShowroomModal({
                 </div>
               )}
 
-              {/* Legend + Full Board Map for Selected Tournament & Round */}
+              {/* Search, Filter & View Controls (100% local on loaded round) */}
               <div className="space-y-4">
+                <div
+                  className={`p-3 sm:p-3.5 rounded-xl border flex flex-col lg:flex-row lg:items-center gap-2.5 ${
+                    isTvMode
+                      ? 'border-slate-800 bg-slate-900/70'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 flex-1 min-w-0">
+                    <div className="relative flex-1 min-w-0">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="search"
+                        value={boardSearch}
+                        onChange={(e) => setBoardSearch(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            const firstPlayable = filteredBoardMatches.find((m) =>
+                              slideIndexById.has(m.id),
+                            );
+                            if (firstPlayable) {
+                              const idx = slideIndexById.get(firstPlayable.id);
+                              if (idx !== undefined) {
+                                setCarouselIndex(idx);
+                                setCarouselResetTick((t) => t + 1);
+                              }
+                            }
+                          }
+                        }}
+                        placeholder="Buscar jogador ou mesa..."
+                        aria-label="Buscar jogador ou número da mesa"
+                        className={`w-full min-h-[40px] pl-9 pr-9 py-2 text-xs sm:text-sm border rounded-lg placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                          isTvMode
+                            ? 'bg-slate-950 border-slate-700 text-white focus:ring-white/60'
+                            : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:ring-slate-900 dark:focus:ring-slate-200'
+                        }`}
+                      />
+                      {boardSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setBoardSearch('')}
+                          aria-label="Limpar busca de mesas"
+                          className={`absolute right-1 top-1/2 -translate-y-1/2 min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-md cursor-pointer ${
+                            isTvMode
+                              ? 'text-slate-400 hover:text-white'
+                              : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="Formato de visualização das mesas"
+                      className={`lg:hidden inline-flex items-center gap-1 p-1 rounded-lg shrink-0 ${
+                        isTvMode
+                          ? 'bg-slate-950 border border-slate-800'
+                          : 'bg-slate-200/75 dark:bg-slate-800/80'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setBoardLayout('GRID')}
+                        aria-label="Visualização em grade"
+                        title="Grade"
+                        className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                          boardLayout === 'GRID'
+                            ? isTvMode
+                              ? 'bg-white text-slate-950 font-semibold shadow-xs'
+                              : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-xs'
+                            : isTvMode
+                              ? 'text-slate-300 hover:text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+                        <span className="hidden sm:inline">Grade</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBoardLayout('LIST')}
+                        aria-label="Visualização em lista"
+                        title="Lista"
+                        className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                          boardLayout === 'LIST'
+                            ? isTvMode
+                              ? 'bg-white text-slate-950 font-semibold shadow-xs'
+                              : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-xs'
+                            : isTvMode
+                              ? 'text-slate-300 hover:text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <List className="w-3.5 h-3.5 shrink-0" />
+                        <span className="hidden sm:inline">Lista</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between lg:justify-end gap-2">
+                    <div
+                      role="group"
+                      aria-label="Filtrar mesas por andamento"
+                      className={`w-full lg:w-auto grid grid-cols-3 lg:inline-flex items-center gap-1 p-1 rounded-lg ${
+                        isTvMode
+                          ? 'bg-slate-950 border border-slate-800'
+                          : 'bg-slate-200/75 dark:bg-slate-800/80'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setBoardStatusFilter('ALL')}
+                        className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                          boardStatusFilter === 'ALL'
+                            ? isTvMode
+                              ? 'bg-white text-slate-950 font-semibold shadow-xs'
+                              : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-xs'
+                            : isTvMode
+                              ? 'text-slate-300 hover:text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        Todas ({boardCounts.all})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBoardStatusFilter('IN_PROGRESS')}
+                        className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                          boardStatusFilter === 'IN_PROGRESS'
+                            ? isTvMode
+                              ? 'bg-white text-slate-950 font-semibold shadow-xs'
+                              : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-xs'
+                            : isTvMode
+                              ? 'text-slate-300 hover:text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <span className="sm:hidden">Em jogo ({boardCounts.inProgress})</span>
+                        <span className="hidden sm:inline">
+                          Em andamento ({boardCounts.inProgress})
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBoardStatusFilter('APPROVED')}
+                        className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                          boardStatusFilter === 'APPROVED'
+                            ? isTvMode
+                              ? 'bg-white text-slate-950 font-semibold shadow-xs'
+                              : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-xs'
+                            : isTvMode
+                              ? 'text-slate-300 hover:text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        Aprovadas ({boardCounts.approved})
+                      </button>
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="Formato de visualização das mesas"
+                      className={`hidden lg:inline-flex items-center gap-1 p-1 rounded-lg shrink-0 ${
+                        isTvMode
+                          ? 'bg-slate-950 border border-slate-800'
+                          : 'bg-slate-200/75 dark:bg-slate-800/80'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setBoardLayout('GRID')}
+                        aria-label="Visualização em grade"
+                        title="Grade"
+                        className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                          boardLayout === 'GRID'
+                            ? isTvMode
+                              ? 'bg-white text-slate-950 font-semibold shadow-xs'
+                              : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-xs'
+                            : isTvMode
+                              ? 'text-slate-300 hover:text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+                        <span>Grade</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBoardLayout('LIST')}
+                        aria-label="Visualização em lista"
+                        title="Lista"
+                        className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                          boardLayout === 'LIST'
+                            ? isTvMode
+                              ? 'bg-white text-slate-950 font-semibold shadow-xs'
+                              : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-xs'
+                            : isTvMode
+                              ? 'text-slate-300 hover:text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <List className="w-3.5 h-3.5 shrink-0" />
+                        <span>Lista</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 <div
                   className={`flex flex-wrap items-center justify-between gap-3 text-xs ${
                     isTvMode ? 'text-slate-300' : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center gap-4">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span
-                        className={`w-3.5 h-3.5 rounded border-2 inline-block ${
-                          isTvMode
-                            ? 'border-slate-600 bg-slate-900'
-                            : 'border-slate-400 dark:border-slate-500 bg-white dark:bg-slate-900'
-                        }`}
-                      />
-                      Falta resultado
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span
-                        className={`w-3.5 h-3.5 rounded border-2 border-amber-500 inline-block ${
-                          isTvMode ? 'bg-amber-950/60' : 'bg-amber-100 dark:bg-amber-950/60'
-                        }`}
-                      />
-                      Aguardando conferência
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span
-                        className={`w-3.5 h-3.5 rounded border-2 border-emerald-500 inline-block ${
-                          isTvMode ? 'bg-emerald-950/60' : 'bg-emerald-100 dark:bg-emerald-950/60'
-                        }`}
-                      />
-                      Aprovado
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span
-                        className={`w-3.5 h-3.5 rounded border-2 border-red-500 inline-block ${
-                          isTvMode ? 'bg-red-950/60' : 'bg-red-100 dark:bg-red-950/60'
-                        }`}
-                      />
-                      Rejeitado
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span
-                        className={`w-3.5 h-3.5 rounded border-2 border-dashed inline-block ${
-                          isTvMode
-                            ? 'border-slate-700 bg-slate-950'
-                            : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950'
-                        }`}
-                      />
-                      BYE / Automática
-                    </span>
-                  </div>
+                  {boardLayout === 'GRID' && (
+                    <div className="flex flex-wrap items-center gap-4">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`w-3.5 h-3.5 rounded border-2 inline-block ${
+                            isTvMode
+                              ? 'border-slate-600 bg-slate-900'
+                              : 'border-slate-400 dark:border-slate-500 bg-white dark:bg-slate-900'
+                          }`}
+                        />
+                        Falta resultado
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`w-3.5 h-3.5 rounded border-2 border-amber-500 inline-block ${
+                            isTvMode ? 'bg-amber-950/60' : 'bg-amber-100 dark:bg-amber-950/60'
+                          }`}
+                        />
+                        Aguardando conferência
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`w-3.5 h-3.5 rounded border-2 border-emerald-500 inline-block ${
+                            isTvMode ? 'bg-emerald-950/60' : 'bg-emerald-100 dark:bg-emerald-950/60'
+                          }`}
+                        />
+                        Aprovado
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`w-3.5 h-3.5 rounded border-2 border-red-500 inline-block ${
+                            isTvMode ? 'bg-red-950/60' : 'bg-red-100 dark:bg-red-950/60'
+                          }`}
+                        />
+                        Rejeitado
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`w-3.5 h-3.5 rounded border-2 border-dashed inline-block ${
+                            isTvMode
+                              ? 'border-slate-700 bg-slate-950'
+                              : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950'
+                          }`}
+                        />
+                        BYE / Automática
+                      </span>
+                    </div>
+                  )}
                   {!isTvMode && (
                     <div className="flex items-center gap-2.5 ml-auto">
                       {allowSelection && (
@@ -1335,98 +1619,318 @@ export function ShowroomModal({
                   )}
                 </div>
 
-                <div
-                  className={`grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-3 ${
-                    isTvMode ? '2xl:grid-cols-12' : ''
-                  }`}
-                >
-                  {activeMatches.map((m) => {
-                    const nonPlayable = isNonPlayableMatch(m);
-                    const isFeatured = currentSlide?.id === m.id;
-                    let tileStyle = isTvMode
-                      ? 'border-slate-700 bg-slate-900/90 text-slate-100'
-                      : 'border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100';
-                    let icon = <CircleDashed className="w-3.5 h-3.5 text-slate-400" />;
-
-                    if (nonPlayable) {
-                      tileStyle = isTvMode
-                        ? 'border-dashed border-slate-800 bg-slate-950/70 text-slate-500 opacity-75'
-                        : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/50 text-slate-400 dark:text-slate-500 opacity-75';
-                      icon = <MinusCircle className="w-3.5 h-3.5 text-slate-400" />;
-                    } else if (m.status === 'APROVADO') {
-                      tileStyle = isTvMode
-                        ? 'border-emerald-500/80 bg-emerald-950/60 text-emerald-100'
-                        : 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100';
-                      icon = (
-                        <CheckCircle2
-                          className={`w-3.5 h-3.5 ${
-                            isTvMode ? 'text-emerald-400' : 'text-emerald-600 dark:text-emerald-400'
-                          }`}
-                        />
-                      );
-                    } else if (m.status === 'AGUARDANDO_CONFERENCIA') {
-                      tileStyle = isTvMode
-                        ? 'border-amber-500/80 bg-amber-950/60 text-amber-100'
-                        : 'border-amber-500 bg-amber-50/80 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100';
-                      icon = (
-                        <Clock
-                          className={`w-3.5 h-3.5 ${
-                            isTvMode ? 'text-amber-400' : 'text-amber-600 dark:text-amber-400'
-                          }`}
-                        />
-                      );
-                    } else if (m.status === 'REJEITADO') {
-                      tileStyle = isTvMode
-                        ? 'border-red-500/80 bg-red-950/60 text-red-100'
-                        : 'border-red-500 bg-red-50/80 dark:bg-red-950/40 text-red-950 dark:text-red-100';
-                      icon = (
-                        <AlertTriangle
-                          className={`w-3.5 h-3.5 ${
-                            isTvMode ? 'text-red-400' : 'text-red-600 dark:text-red-400'
-                          }`}
-                        />
-                      );
-                    }
-
-                    const slideIdx = showroomSlides.findIndex((s) => s.id === m.id);
-
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          if (slideIdx >= 0) {
-                            setCarouselIndex(slideIdx);
-                            setCarouselResetTick((t) => t + 1);
-                          }
-                        }}
-                        title={`Mesa ${String(m.boardNumber).padStart(2, '0')}: ${m.whitePlayerName} × ${m.blackPlayerName}`}
-                        className={`aspect-square min-h-[86px] rounded-xl border-2 p-2.5 flex flex-col justify-between text-left transition-all duration-500 ease-out cursor-pointer ${tileStyle} ${
-                          isFeatured
-                            ? isTvMode
-                              ? 'ring-2 ring-offset-2 ring-white ring-offset-slate-950 scale-[1.03]'
-                              : 'ring-2 ring-offset-2 ring-[#0F1E36] dark:ring-white dark:ring-offset-slate-900 scale-[1.03]'
-                            : 'hover:-translate-y-0.5'
+                {filteredBoardMatches.length === 0 ? (
+                  <div
+                    className={`py-10 px-6 text-center space-y-3 border border-dashed rounded-2xl ${
+                      isTvMode ? 'border-slate-800' : 'border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <Search className="w-7 h-7 text-slate-400 mx-auto" />
+                    <div className="space-y-1">
+                      <p
+                        className={`font-display text-sm font-semibold ${
+                          isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
-                        <div className="w-full flex items-center justify-between gap-1">
-                          <span className="text-[10px] font-medium uppercase tracking-wider opacity-70">
-                            Mesa
-                          </span>
-                          {icon}
-                        </div>
+                        Nenhuma mesa encontrada com os filtros atuais
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        Tente outro nome, número de mesa ou limpe os filtros.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBoardSearch('');
+                        setBoardStatusFilter('ALL');
+                      }}
+                      className={`min-h-[38px] inline-flex items-center justify-center px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        isTvMode
+                          ? 'bg-white text-slate-950 hover:bg-slate-200'
+                          : 'bg-[#0F1E36] text-white hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900'
+                      }`}
+                    >
+                      Limpar filtros
+                    </button>
+                  </div>
+                ) : boardLayout === 'LIST' ? (
+                  <div
+                    className={`grid grid-cols-1 lg:grid-cols-2 gap-2.5 ${
+                      isTvMode ? '2xl:grid-cols-3' : ''
+                    }`}
+                  >
+                    {filteredBoardMatches.map((m) => {
+                      const nonPlayable = isNonPlayableMatch(m);
+                      const isFeatured = currentSlide?.id === m.id;
+                      const slideIdx = slideIndexById.get(m.id);
+                      const outcomes = nonPlayable
+                        ? { white: null, black: null }
+                        : getPlayerOutcomes(m.submittedResult);
 
-                        <div className="w-full text-center font-mono text-2xl font-bold tabular-nums leading-none">
-                          {String(m.boardNumber).padStart(2, '0')}
-                        </div>
+                      let statusLabel = 'Falta resultado';
+                      let statusTextClass = isTvMode
+                        ? 'text-slate-400'
+                        : 'text-slate-500 dark:text-slate-400';
+                      let statusIcon = <CircleDashed className="w-3.5 h-3.5 text-slate-400 shrink-0" />;
 
-                        <div className="w-full text-center font-mono text-[11px] font-semibold truncate opacity-85">
-                          {nonPlayable ? 'BYE' : m.submittedResult || 'Sem placar'}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                      if (nonPlayable) {
+                        statusLabel = 'BYE / Automática';
+                        statusIcon = <MinusCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />;
+                      } else if (m.status === 'APROVADO') {
+                        statusLabel = 'Aprovado';
+                        statusTextClass = isTvMode
+                          ? 'text-emerald-400'
+                          : 'text-emerald-700 dark:text-emerald-400';
+                        statusIcon = (
+                          <CheckCircle2
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              isTvMode ? 'text-emerald-400' : 'text-emerald-600 dark:text-emerald-400'
+                            }`}
+                          />
+                        );
+                      } else if (m.status === 'AGUARDANDO_CONFERENCIA') {
+                        statusLabel = 'Aguardando conferência';
+                        statusTextClass = isTvMode
+                          ? 'text-amber-400'
+                          : 'text-amber-700 dark:text-amber-400';
+                        statusIcon = (
+                          <Clock
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              isTvMode ? 'text-amber-400' : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          />
+                        );
+                      } else if (m.status === 'REJEITADO') {
+                        statusLabel = 'Rejeitado';
+                        statusTextClass = isTvMode
+                          ? 'text-red-400'
+                          : 'text-red-700 dark:text-red-400';
+                        statusIcon = (
+                          <AlertTriangle
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              isTvMode ? 'text-red-400' : 'text-red-600 dark:text-red-400'
+                            }`}
+                          />
+                        );
+                      }
+
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            if (slideIdx !== undefined) {
+                              setCarouselIndex(slideIdx);
+                              setCarouselResetTick((t) => t + 1);
+                            }
+                          }}
+                          className={`w-full text-left rounded-xl border p-3 sm:p-3.5 space-y-2 transition-colors cursor-pointer ${
+                            nonPlayable
+                              ? isTvMode
+                                ? 'border-dashed border-slate-800 bg-slate-950/70 opacity-75'
+                                : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50 opacity-80'
+                              : isFeatured
+                                ? isTvMode
+                                  ? 'border-white ring-1 ring-white bg-slate-900'
+                                  : 'border-[#0F1E36] dark:border-white ring-1 ring-[#0F1E36] dark:ring-white bg-slate-50 dark:bg-slate-800/60'
+                                : isTvMode
+                                  ? 'border-slate-800 bg-slate-900/80 hover:bg-slate-800/70'
+                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                          }`}
+                        >
+                          <div
+                            className={`flex items-center justify-between gap-2 pb-2 border-b ${
+                              isTvMode ? 'border-slate-800' : 'border-slate-100 dark:border-slate-800'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0 text-xs">
+                              <span
+                                className={`font-mono font-bold tabular-nums shrink-0 ${
+                                  isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'
+                                }`}
+                              >
+                                MESA {String(m.boardNumber).padStart(2, '0')}
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className={isTvMode ? 'text-slate-700' : 'text-slate-300 dark:text-slate-700'}
+                              >
+                                ·
+                              </span>
+                              <span className={`inline-flex items-center gap-1 font-medium truncate ${statusTextClass}`}>
+                                {statusIcon}
+                                <span className="truncate">{statusLabel}</span>
+                              </span>
+                            </div>
+
+                            <span
+                              className={`font-mono text-xs font-bold tabular-nums px-2 py-0.5 rounded-md border shrink-0 ${
+                                nonPlayable
+                                  ? isTvMode
+                                    ? 'bg-slate-950 border-slate-800 text-slate-400'
+                                    : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500'
+                                  : m.submittedResult
+                                    ? m.status === 'APROVADO'
+                                      ? isTvMode
+                                        ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                                        : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300'
+                                      : isTvMode
+                                        ? 'bg-amber-950/60 border-amber-500/40 text-amber-300'
+                                        : 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-300'
+                                    : isTvMode
+                                      ? 'bg-slate-950 border-slate-800 text-slate-400'
+                                      : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {nonPlayable ? 'BYE' : m.submittedResult || 'Sem placar'}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 min-w-0">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <ChessPawnIcon pieceColor="white" className="w-3.5 h-3.5 shrink-0" />
+                                <p
+                                  className={`text-xs sm:text-sm font-semibold truncate ${
+                                    isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'
+                                  }`}
+                                >
+                                  {m.whiteTitle ? (
+                                    <span
+                                      className={`font-mono text-[11px] mr-1 ${
+                                        isTvMode ? 'text-amber-300' : 'text-slate-500'
+                                      }`}
+                                    >
+                                      {m.whiteTitle}
+                                    </span>
+                                  ) : null}
+                                  {m.whitePlayerName}
+                                </p>
+                              </div>
+                              {outcomes.white && <PlayerOutcomeTag outcome={outcomes.white} compact />}
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 min-w-0">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <ChessPawnIcon pieceColor="black" className="w-3.5 h-3.5 shrink-0" />
+                                <p
+                                  className={`text-xs sm:text-sm font-semibold truncate ${
+                                    isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'
+                                  }`}
+                                >
+                                  {m.blackTitle ? (
+                                    <span
+                                      className={`font-mono text-[11px] mr-1 ${
+                                        isTvMode ? 'text-amber-300' : 'text-slate-500'
+                                      }`}
+                                    >
+                                      {m.blackTitle}
+                                    </span>
+                                  ) : null}
+                                  {m.blackPlayerName}
+                                </p>
+                              </div>
+                              {outcomes.black && <PlayerOutcomeTag outcome={outcomes.black} compact />}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    className={`grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-3 ${
+                      isTvMode ? '2xl:grid-cols-12' : ''
+                    }`}
+                  >
+                    {filteredBoardMatches.map((m) => {
+                      const nonPlayable = isNonPlayableMatch(m);
+                      const isFeatured = currentSlide?.id === m.id;
+                      let tileStyle = isTvMode
+                        ? 'border-slate-700 bg-slate-900/90 text-slate-100'
+                        : 'border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100';
+                      let icon = <CircleDashed className="w-3.5 h-3.5 text-slate-400" />;
+
+                      if (nonPlayable) {
+                        tileStyle = isTvMode
+                          ? 'border-dashed border-slate-800 bg-slate-950/70 text-slate-500 opacity-75'
+                          : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/50 text-slate-400 dark:text-slate-500 opacity-75';
+                        icon = <MinusCircle className="w-3.5 h-3.5 text-slate-400" />;
+                      } else if (m.status === 'APROVADO') {
+                        tileStyle = isTvMode
+                          ? 'border-emerald-500/80 bg-emerald-950/60 text-emerald-100'
+                          : 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100';
+                        icon = (
+                          <CheckCircle2
+                            className={`w-3.5 h-3.5 ${
+                              isTvMode ? 'text-emerald-400' : 'text-emerald-600 dark:text-emerald-400'
+                            }`}
+                          />
+                        );
+                      } else if (m.status === 'AGUARDANDO_CONFERENCIA') {
+                        tileStyle = isTvMode
+                          ? 'border-amber-500/80 bg-amber-950/60 text-amber-100'
+                          : 'border-amber-500 bg-amber-50/80 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100';
+                        icon = (
+                          <Clock
+                            className={`w-3.5 h-3.5 ${
+                              isTvMode ? 'text-amber-400' : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          />
+                        );
+                      } else if (m.status === 'REJEITADO') {
+                        tileStyle = isTvMode
+                          ? 'border-red-500/80 bg-red-950/60 text-red-100'
+                          : 'border-red-500 bg-red-50/80 dark:bg-red-950/40 text-red-950 dark:text-red-100';
+                        icon = (
+                          <AlertTriangle
+                            className={`w-3.5 h-3.5 ${
+                              isTvMode ? 'text-red-400' : 'text-red-600 dark:text-red-400'
+                            }`}
+                          />
+                        );
+                      }
+
+                      const slideIdx = slideIndexById.get(m.id);
+
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            if (slideIdx !== undefined) {
+                              setCarouselIndex(slideIdx);
+                              setCarouselResetTick((t) => t + 1);
+                            }
+                          }}
+                          title={`Mesa ${String(m.boardNumber).padStart(2, '0')}: ${m.whitePlayerName} × ${m.blackPlayerName}`}
+                          className={`aspect-square min-h-[86px] rounded-xl border-2 p-2.5 flex flex-col justify-between text-left transition-all duration-500 ease-out cursor-pointer ${tileStyle} ${
+                            isFeatured
+                              ? isTvMode
+                                ? 'ring-2 ring-offset-2 ring-white ring-offset-slate-950 scale-[1.03]'
+                                : 'ring-2 ring-offset-2 ring-[#0F1E36] dark:ring-white dark:ring-offset-slate-900 scale-[1.03]'
+                              : 'hover:-translate-y-0.5'
+                          }`}
+                        >
+                          <div className="w-full flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-medium uppercase tracking-wider opacity-70">
+                              Mesa
+                            </span>
+                            {icon}
+                          </div>
+
+                          <div className="w-full text-center font-mono text-2xl font-bold tabular-nums leading-none">
+                            {String(m.boardNumber).padStart(2, '0')}
+                          </div>
+
+                          <div className="w-full text-center font-mono text-[11px] font-semibold truncate opacity-85">
+                            {nonPlayable ? 'BYE' : m.submittedResult || 'Sem placar'}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </>
           )}

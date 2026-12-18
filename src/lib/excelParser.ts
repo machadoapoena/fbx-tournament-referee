@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type { ImportedPairing, PlayerDraft } from '../types/chessArbiter';
 
 function normalizeCell(val: unknown): string {
@@ -19,6 +18,7 @@ export async function parsePlayersFromExcel(file: File): Promise<{
   players: PlayerDraft[];
   detectedTitle: string;
 }> {
+  const XLSX = await import('xlsx');
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array' });
   const firstSheetName = workbook.SheetNames[0];
@@ -106,6 +106,7 @@ export async function parsePlayersFromExcel(file: File): Promise<{
 }
 
 export async function parsePairingsFromExcel(file: File): Promise<ImportedPairing[]> {
+  const XLSX = await import('xlsx');
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array' });
   const firstSheetName = workbook.SheetNames[0];

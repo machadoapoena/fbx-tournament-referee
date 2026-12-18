@@ -34,6 +34,11 @@ import {
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 import {
+  getPlayerOutcomes,
+  isNonPlayableMatch,
+  type PlayerOutcome,
+} from '../lib/matchOutcomes';
+import {
   MATCH_STATUS_LABELS,
   PRIMARY_RESULT_OPTIONS,
   SPECIAL_RESULT_OPTIONS,
@@ -41,120 +46,9 @@ import {
   type MatchStatus,
 } from '../types/chessArbiter';
 import { ChessBoardIcon, ChessPawnIcon } from './ChessEmblem';
+import { PlayerOutcomeTag } from './PlayerOutcomeTag';
 
-export function isNonPlayableMatch(match: MatchRecord): boolean {
-  const white = (match.whitePlayerName || '').trim().toLowerCase();
-  const black = (match.blackPlayerName || '').trim().toLowerCase();
-  const cr = (match.chessResultsResult || '').trim().toLowerCase();
-  const sub = (match.submittedResult || '').trim().toLowerCase();
-
-  return (
-    white === 'bye' ||
-    black === 'bye' ||
-    white.includes('not paired') ||
-    black.includes('not paired') ||
-    cr === 'bye' ||
-    cr.includes('not paired') ||
-    sub === 'bye'
-  );
-}
-
-export type PlayerOutcome = 'VITORIA' | 'DERROTA' | 'EMPATE';
-
-export function getPlayerOutcomes(result?: string | null): {
-  white: PlayerOutcome | null;
-  black: PlayerOutcome | null;
-} {
-  const raw = (result || '').trim().toLowerCase();
-  if (
-    !raw ||
-    raw === 'bye' ||
-    raw === 'não iniciada' ||
-    raw === 'nao iniciada' ||
-    raw.includes('not paired')
-  ) {
-    return { white: null, black: null };
-  }
-
-  if (
-    raw.includes('duplo wo') ||
-    raw === '0 - 0' ||
-    raw === '0-0' ||
-    raw === '- - -' ||
-    raw === '---'
-  ) {
-    return { white: 'DERROTA', black: 'DERROTA' };
-  }
-
-  if (
-    raw.includes('½') ||
-    raw.includes('1/2') ||
-    raw.includes('0.5') ||
-    raw.includes('0,5')
-  ) {
-    return { white: 'EMPATE', black: 'EMPATE' };
-  }
-
-  if (
-    raw.includes('1 - 0') ||
-    raw.includes('1-0') ||
-    raw.includes('1:0') ||
-    raw.startsWith('+')
-  ) {
-    return { white: 'VITORIA', black: 'DERROTA' };
-  }
-
-  if (
-    raw.includes('0 - 1') ||
-    raw.includes('0-1') ||
-    raw.includes('0:1') ||
-    raw.endsWith('+')
-  ) {
-    return { white: 'DERROTA', black: 'VITORIA' };
-  }
-
-  return { white: null, black: null };
-}
-
-export function PlayerOutcomeTag({
-  outcome,
-  compact = false,
-}: {
-  outcome: PlayerOutcome;
-  compact?: boolean;
-}) {
-  const styles: Record<PlayerOutcome, string> = {
-    VITORIA: 'bg-green-600 border-green-600 text-white',
-    DERROTA: 'bg-red-600 border-red-600 text-white',
-    EMPATE: 'bg-orange-600 border-orange-600 text-white',
-  };
-
-  const labels: Record<PlayerOutcome, string> = {
-    VITORIA: 'Vitória',
-    DERROTA: 'Derrota',
-    EMPATE: 'Empate',
-  };
-
-  const shortLabels: Record<PlayerOutcome, string> = {
-    VITORIA: 'V',
-    DERROTA: 'D',
-    EMPATE: 'E',
-  };
-
-  return (
-    <span
-      title={labels[outcome]}
-      aria-label={labels[outcome]}
-      className={
-        compact
-          ? `inline-flex items-center justify-center w-5 h-5 text-[11px] font-bold leading-none rounded border shrink-0 ${styles[outcome]}`
-          : `inline-flex items-center px-2 py-0.5 text-[11px] font-semibold leading-tight rounded border ${styles[outcome]}`
-      }
-    >
-      {compact ? shortLabels[outcome] : labels[outcome]}
-    </span>
-  );
-}
+export { getPlayerOutcomes, isNonPlayableMatch, PlayerOutcomeTag, type PlayerOutcome };
 
 function MatchStatusIcon({ status }: { status: MatchStatus }) {
   const label = MATCH_STATUS_LABELS[status];
@@ -236,7 +130,8 @@ export function ArbiterBoardsView({
     onSelectTournamentId?.(id);
   };
 
-  const [matches, setMatches] = useState<MatchRecord[]>([]);
+  const [allRoundMatches, setAllRoundMatches] = useState<MatchRecord[]>([]);
+  const [assignedMatches, setAssignedMatches] = useState<MatchRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [boardScope, setBoardScope] = useState<'ALL' | 'ASSIGNED'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDENTE' | 'ENVIADO' | 'REJEITADO'>('ALL');
@@ -324,88 +219,53 @@ export function ArbiterBoardsView({
     }
   }, [tournamentsError]);
 
-  // Real-time listener strictly scoped by role
+  const userUid = user?.uid || '';
+  const profileActive = Boolean(profile?.active);
+
+  // Reset live status change highlights when switching tournament or round
   useEffect(() => {
-    if (!authReady || !user || !profile || !selectedTournamentId) {
-      setMatches([]);
+    setNewlyChangedMap({});
+    prevBoardStatusRef.current = null;
+  }, [selectedTournamentId, selectedRound, loadAllRoundBoards]);
+
+  // Mode A: Full round boards listener (Chief / Admin / Global-access auxiliary)
+  useEffect(() => {
+    if (!loadAllRoundBoards) return;
+    if (!authReady || !userUid || !profileActive || !selectedTournamentId) {
+      setAllRoundMatches([]);
       setLoading(false);
       return;
     }
 
     setLoading(true);
-    setNewlyChangedMap({});
-    prevBoardStatusRef.current = null;
     const path = `tournaments/${selectedTournamentId}/matches`;
-    const matchesCol = collection(db, 'tournaments', selectedTournamentId, 'matches');
-    const q = loadAllRoundBoards
-      ? query(matchesCol, where('roundNumber', '==', selectedRound), limit(300))
-      : query(
-          matchesCol,
-          or(
-            where('assignedArbiterUids', 'array-contains', user.uid),
-            where('assignedArbiterUid', '==', user.uid),
-          ),
-          limit(300),
-        );
+    const q = query(
+      collection(db, 'tournaments', selectedTournamentId, 'matches'),
+      where('roundNumber', '==', selectedRound),
+      limit(300),
+    );
 
     const unsubscribe = onSnapshot(
       q,
       (snap) => {
-        const allDocs = snap.docs.map((d) => ({
-          ...(d.data() as Omit<MatchRecord, 'id'>),
-          id: d.id,
-        }));
-        const rejectedCount = allDocs.filter(
+        const list = snap.docs
+          .map((d) => ({
+            ...(d.data() as Omit<MatchRecord, 'id'>),
+            id: d.id,
+          }))
+          .sort((a, b) => a.boardNumber - b.boardNumber);
+
+        const rejectedCount = list.filter(
           (m) =>
             !isNonPlayableMatch(m) &&
             m.status === 'REJEITADO' &&
             (!hasGlobalBoardAccess ||
-              isMatchAssignedToUid(m, user.uid) ||
-              m.submittedBy === user.uid),
+              isMatchAssignedToUid(m, userUid) ||
+              m.submittedBy === userUid),
         ).length;
         onRejectedCountChangeRef.current?.(rejectedCount);
 
-        const list = allDocs
-          .filter((m) => m.roundNumber === selectedRound)
-          .sort((a, b) => a.boardNumber - b.boardNumber);
-
-        const prevMap = prevBoardStatusRef.current;
-        const nextMap = new Map<string, MatchStatus>();
-        for (const m of list) {
-          nextMap.set(m.id, m.status);
-        }
-
-        if (prevMap !== null) {
-          const updates: Record<string, 'REJEITADO' | 'APROVADO'> = {};
-          const clearIds: string[] = [];
-
-          for (const m of list) {
-            if (isNonPlayableMatch(m)) continue;
-            const prevStatus = prevMap.get(m.id);
-            if (prevStatus !== m.status) {
-              if (m.status === 'REJEITADO') {
-                updates[m.id] = 'REJEITADO';
-              } else if (m.status === 'APROVADO') {
-                updates[m.id] = 'APROVADO';
-              } else if (m.status === 'AGUARDANDO_CONFERENCIA') {
-                clearIds.push(m.id);
-              }
-            }
-          }
-
-          if (Object.keys(updates).length > 0 || clearIds.length > 0) {
-            setNewlyChangedMap((curr) => {
-              const next = { ...curr, ...updates };
-              for (const id of clearIds) {
-                delete next[id];
-              }
-              return next;
-            });
-          }
-        }
-
-        prevBoardStatusRef.current = nextMap;
-        setMatches(list);
+        setAllRoundMatches(list);
         setLoading(false);
       },
       (err) => {
@@ -423,14 +283,113 @@ export function ArbiterBoardsView({
 
     return unsubscribe;
   }, [
-    authReady,
-    user,
-    profile,
     loadAllRoundBoards,
+    authReady,
+    userUid,
+    profileActive,
     hasGlobalBoardAccess,
     selectedTournamentId,
     selectedRound,
   ]);
+
+  // Mode B: Assigned-boards listener stays open across round switches (0 extra Firestore reads)
+  useEffect(() => {
+    if (loadAllRoundBoards) return;
+    if (!authReady || !userUid || !profileActive || !selectedTournamentId) {
+      setAssignedMatches([]);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    const path = `tournaments/${selectedTournamentId}/matches`;
+    const q = query(
+      collection(db, 'tournaments', selectedTournamentId, 'matches'),
+      or(
+        where('assignedArbiterUids', 'array-contains', userUid),
+        where('assignedArbiterUid', '==', userUid),
+      ),
+      limit(300),
+    );
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const allDocs = snap.docs.map((d) => ({
+          ...(d.data() as Omit<MatchRecord, 'id'>),
+          id: d.id,
+        }));
+        const rejectedCount = allDocs.filter(
+          (m) => !isNonPlayableMatch(m) && m.status === 'REJEITADO',
+        ).length;
+        onRejectedCountChangeRef.current?.(rejectedCount);
+
+        setAssignedMatches(allDocs);
+        setLoading(false);
+      },
+      (err) => {
+        setLoading(false);
+        try {
+          handleFirestoreError(err, OperationType.LIST, path);
+        } catch (wrapped) {
+          setFeedback({
+            type: 'error',
+            text: formatReadableError(wrapped, 'Erro ao carregar suas mesas.'),
+          });
+        }
+      },
+    );
+
+    return unsubscribe;
+  }, [loadAllRoundBoards, authReady, userUid, profileActive, selectedTournamentId]);
+
+  const matches = useMemo(() => {
+    if (loadAllRoundBoards) return allRoundMatches;
+    return assignedMatches
+      .filter((m) => m.roundNumber === selectedRound)
+      .sort((a, b) => a.boardNumber - b.boardNumber);
+  }, [loadAllRoundBoards, allRoundMatches, assignedMatches, selectedRound]);
+
+  // Track real-time approval/rejection transitions on currently displayed matches
+  useEffect(() => {
+    if (loading) return;
+    const prevMap = prevBoardStatusRef.current;
+    const nextMap = new Map<string, MatchStatus>();
+    for (const m of matches) {
+      nextMap.set(m.id, m.status);
+    }
+
+    if (prevMap !== null) {
+      const updates: Record<string, 'REJEITADO' | 'APROVADO'> = {};
+      const clearIds: string[] = [];
+
+      for (const m of matches) {
+        if (isNonPlayableMatch(m)) continue;
+        const prevStatus = prevMap.get(m.id);
+        if (prevStatus !== m.status) {
+          if (m.status === 'REJEITADO') {
+            updates[m.id] = 'REJEITADO';
+          } else if (m.status === 'APROVADO') {
+            updates[m.id] = 'APROVADO';
+          } else if (m.status === 'AGUARDANDO_CONFERENCIA') {
+            clearIds.push(m.id);
+          }
+        }
+      }
+
+      if (Object.keys(updates).length > 0 || clearIds.length > 0) {
+        setNewlyChangedMap((curr) => {
+          const next = { ...curr, ...updates };
+          for (const id of clearIds) {
+            delete next[id];
+          }
+          return next;
+        });
+      }
+    }
+
+    prevBoardStatusRef.current = nextMap;
+  }, [matches, loading]);
 
   const roundOptions = useMemo(() => {
     const count = Math.max(selectedTournament?.roundsCount || 6, 1);

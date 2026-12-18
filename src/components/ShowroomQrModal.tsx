@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
 import { Check, Copy, QrCode, X } from 'lucide-react';
 import { buildShowroomPublicUrl } from '../lib/showroomUrl';
 import type { TournamentRecord } from '../types/chessArbiter';
@@ -28,15 +27,18 @@ export function ShowroomQrModal({ open, onClose, tournament }: ShowroomQrModalPr
     let cancelled = false;
     setQrError(null);
 
-    QRCode.toDataURL(publicUrl, {
-      width: 320,
-      margin: 2,
-      errorCorrectionLevel: 'M',
-      color: {
-        dark: '#0F1E36',
-        light: '#FFFFFF',
-      },
-    })
+    import('qrcode')
+      .then(({ default: QRCode }) =>
+        QRCode.toDataURL(publicUrl, {
+          width: 320,
+          margin: 2,
+          errorCorrectionLevel: 'M',
+          color: {
+            dark: '#0F1E36',
+            light: '#FFFFFF',
+          },
+        }),
+      )
       .then((dataUrl) => {
         if (!cancelled) {
           setQrDataUrl(dataUrl);

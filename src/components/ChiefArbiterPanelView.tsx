@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   doc,
@@ -34,14 +34,12 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
 import { useTournamentData } from '../context/TournamentDataContext';
 import { formatMatchArbitersLabel, getMatchAssignedArbiters } from '../lib/arbiterAssignments';
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
+import { getPlayerOutcomes, isNonPlayableMatch } from '../lib/matchOutcomes';
 import { exportMatchSlipsPdf, exportPairingsWallSheetPdf } from '../lib/printPdf';
 import {
   MATCH_STATUS_LABELS,
@@ -52,10 +50,15 @@ import {
   type MatchStatus,
   type RoundRecord,
 } from '../types/chessArbiter';
-import { getPlayerOutcomes, isNonPlayableMatch, PlayerOutcomeTag } from './ArbiterBoardsView';
 import { ChessPawnIcon } from './ChessEmblem';
-import { ShowroomModal } from './ShowroomModal';
-import { ShowroomQrModal } from './ShowroomQrModal';
+import { PlayerOutcomeTag } from './PlayerOutcomeTag';
+
+const ShowroomModal = lazy(() =>
+  import('./ShowroomModal').then((m) => ({ default: m.ShowroomModal })),
+);
+const ShowroomQrModal = lazy(() =>
+  import('./ShowroomQrModal').then((m) => ({ default: m.ShowroomQrModal })),
+);
 
 function ChiefStatusIcon({ status, nonPlayable }: { status: MatchStatus; nonPlayable: boolean }) {
   if (nonPlayable) {
@@ -823,7 +826,7 @@ export function ChiefArbiterPanelView({
     return '';
   };
 
-  const handleExportApprovedExcel = () => {
+  const handleExportApprovedExcel = async () => {
     setExportMenuOpen(false);
     const approvedMatches = getApprovedMatchesForExport();
 
@@ -835,6 +838,7 @@ export function ChiefArbiterPanelView({
       return;
     }
 
+    const XLSX = await import('xlsx');
     const rows = approvedMatches.map((m) => ({
       Mesa: m.boardNumber,
       'Título Brancas': m.whiteTitle || '',
@@ -876,7 +880,7 @@ export function ChiefArbiterPanelView({
     });
   };
 
-  const handleExportApprovedPdf = () => {
+  const handleExportApprovedPdf = async () => {
     setExportMenuOpen(false);
     const approvedMatches = getApprovedMatchesForExport();
 
@@ -887,6 +891,11 @@ export function ChiefArbiterPanelView({
       });
       return;
     }
+
+    const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
+    ]);
 
     const pdf = new jsPDF({
       orientation: 'portrait',
@@ -1007,10 +1016,10 @@ export function ChiefArbiterPanelView({
     });
   };
 
-  const handlePrintPairingsPdf = () => {
+  const handlePrintPairingsPdf = async () => {
     setPrintMenuOpen(false);
     if (matches.length === 0) return;
-    const { count } = exportPairingsWallSheetPdf({
+    const { count } = await exportPairingsWallSheetPdf({
       tournament: selectedTournament,
       roundNumber: selectedRound,
       matches,
@@ -1021,10 +1030,10 @@ export function ChiefArbiterPanelView({
     });
   };
 
-  const handlePrintSlipsPdf = () => {
+  const handlePrintSlipsPdf = async () => {
     setPrintMenuOpen(false);
     if (matches.length === 0) return;
-    const { count } = exportMatchSlipsPdf({
+    const { count } = await exportMatchSlipsPdf({
       tournament: selectedTournament,
       roundNumber: selectedRound,
       matches,
@@ -1112,7 +1121,7 @@ export function ChiefArbiterPanelView({
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={handlePrintPairingsPdf}
+                      onClick={() => void handlePrintPairingsPdf()}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
                     >
                       <FileText className="w-4 h-4 text-[#0F1E36] dark:text-slate-300 shrink-0" />
@@ -1121,7 +1130,7 @@ export function ChiefArbiterPanelView({
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={handlePrintSlipsPdf}
+                      onClick={() => void handlePrintSlipsPdf()}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
                     >
                       <Printer className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -1167,7 +1176,7 @@ export function ChiefArbiterPanelView({
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={handleExportApprovedExcel}
+                      onClick={() => void handleExportApprovedExcel()}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
                     >
                       <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -1176,7 +1185,7 @@ export function ChiefArbiterPanelView({
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={handleExportApprovedPdf}
+                      onClick={() => void handleExportApprovedPdf()}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
                     >
                       <FileText className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
@@ -2541,19 +2550,33 @@ export function ChiefArbiterPanelView({
           </form>
         </div>
       )}
-      <ShowroomModal
-        open={showroomOpen}
-        onClose={() => setShowroomOpen(false)}
-        tournamentName={selectedTournament?.name}
-        chessResultsUrl={selectedTournament?.chessResultsUrl}
-        roundNumber={selectedRound}
-        matches={matches}
-      />
-      <ShowroomQrModal
-        open={qrModalOpen}
-        onClose={() => setQrModalOpen(false)}
-        tournament={selectedTournament}
-      />
+      {showroomOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center">
+              <div className="w-8 h-8 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+            </div>
+          }
+        >
+          <ShowroomModal
+            open={showroomOpen}
+            onClose={() => setShowroomOpen(false)}
+            tournamentName={selectedTournament?.name}
+            chessResultsUrl={selectedTournament?.chessResultsUrl}
+            roundNumber={selectedRound}
+            matches={matches}
+          />
+        </Suspense>
+      )}
+      {qrModalOpen && (
+        <Suspense fallback={null}>
+          <ShowroomQrModal
+            open={qrModalOpen}
+            onClose={() => setQrModalOpen(false)}
+            tournament={selectedTournament}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   deleteDoc,
@@ -44,7 +44,9 @@ import {
   type TournamentRecord,
   type TournamentStatus,
 } from '../types/chessArbiter';
-import { ShowroomQrModal } from './ShowroomQrModal';
+const ShowroomQrModal = lazy(() =>
+  import('./ShowroomQrModal').then((m) => ({ default: m.ShowroomQrModal })),
+);
 
 const TEST_CHESS_RESULTS_URL = 'https://s1.chess-results.com/tnr1538416.aspx?lan=1';
 
@@ -1116,11 +1118,15 @@ export function TournamentsView() {
         </div>
       )}
 
-      <ShowroomQrModal
-        open={Boolean(qrTournament)}
-        onClose={() => setQrTournament(null)}
-        tournament={qrTournament}
-      />
+      {qrTournament && (
+        <Suspense fallback={null}>
+          <ShowroomQrModal
+            open={Boolean(qrTournament)}
+            onClose={() => setQrTournament(null)}
+            tournament={qrTournament}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

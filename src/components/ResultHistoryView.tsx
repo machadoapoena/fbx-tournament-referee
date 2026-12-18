@@ -9,7 +9,6 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { AlertCircle, CheckCircle2, Download, History, Search, Trash2, X } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
 import { useTournamentData } from '../context/TournamentDataContext';
 import { db } from '../lib/firebase';
@@ -119,8 +118,9 @@ export function ResultHistoryView() {
   const selectedTournamentName =
     tournaments.find((t) => t.id === selectedTournamentId)?.name || 'torneio';
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (filteredRecords.length === 0) return;
+    const XLSX = await import('xlsx');
     const rows = filteredRecords.map((r) => ({
       Torneio: selectedTournamentName,
       Rodada: r.roundNumber,
@@ -217,7 +217,7 @@ export function ResultHistoryView() {
           <button
             type="button"
             disabled={filteredRecords.length === 0 || deleting}
-            onClick={handleExportExcel}
+            onClick={() => void handleExportExcel()}
             className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
             <Download className="w-4 h-4" />

@@ -3,27 +3,58 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { collection, limit, onSnapshot, or, query, where } from 'firebase/firestore';
 import { AppShell, type ActiveTab, type NavBadge } from './components/AppShell';
-import { ArbiterBoardsView, isNonPlayableMatch } from './components/ArbiterBoardsView';
-import { ArbitersView } from './components/ArbitersView';
-import { ChiefArbiterPanelView } from './components/ChiefArbiterPanelView';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LoginView } from './components/LoginView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAUpdatePrompt } from './components/PWAUpdatePrompt';
-import { ResultHistoryView } from './components/ResultHistoryView';
-import { RoundSyncAndBoardsView } from './components/RoundSyncAndBoardsView';
-import { ShowroomModal } from './components/ShowroomModal';
-import { TournamentsView } from './components/TournamentsView';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { TournamentDataProvider, useTournamentData } from './context/TournamentDataContext';
 import { isMatchAssignedToUid } from './lib/arbiterAssignments';
 import { db } from './lib/firebase';
+import { isNonPlayableMatch } from './lib/matchOutcomes';
 import { clearShowroomUrlParam, getInitialShowroomTournamentId } from './lib/showroomUrl';
 import type { MatchRecord } from './types/chessArbiter';
+
+const ArbiterBoardsView = lazy(() =>
+  import('./components/ArbiterBoardsView').then((m) => ({ default: m.ArbiterBoardsView })),
+);
+const ArbitersView = lazy(() =>
+  import('./components/ArbitersView').then((m) => ({ default: m.ArbitersView })),
+);
+const ChiefArbiterPanelView = lazy(() =>
+  import('./components/ChiefArbiterPanelView').then((m) => ({
+    default: m.ChiefArbiterPanelView,
+  })),
+);
+const LoginView = lazy(() =>
+  import('./components/LoginView').then((m) => ({ default: m.LoginView })),
+);
+const ResultHistoryView = lazy(() =>
+  import('./components/ResultHistoryView').then((m) => ({ default: m.ResultHistoryView })),
+);
+const RoundSyncAndBoardsView = lazy(() =>
+  import('./components/RoundSyncAndBoardsView').then((m) => ({
+    default: m.RoundSyncAndBoardsView,
+  })),
+);
+const ShowroomModal = lazy(() =>
+  import('./components/ShowroomModal').then((m) => ({ default: m.ShowroomModal })),
+);
+const TournamentsView = lazy(() =>
+  import('./components/TournamentsView').then((m) => ({ default: m.TournamentsView })),
+);
+
+function ViewFallback() {
+  return (
+    <div className="space-y-4 max-w-4xl mx-auto py-2">
+      <div className="h-24 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl animate-pulse" />
+      <div className="h-44 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl animate-pulse" />
+    </div>
+  );
+}
 
 function ChessArbiterContent() {
   const { user, profile, authReady, profileLoading, profileError } = useAuth();
@@ -177,39 +208,61 @@ function ChessArbiterContent() {
   }
 
   if (!user || !user.emailVerified || profileLoading || !profile || !profile.active || profileError) {
-    return <LoginView />;
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-full border-2 border-slate-300 dark:border-slate-700 border-t-slate-900 dark:border-t-slate-100 animate-spin" />
+          </div>
+        }
+      >
+        <LoginView />
+      </Suspense>
+    );
   }
 
   return (
     <AppShell activeTab={resolvedTab} onSelectTab={setActiveTab} navBadges={navBadges}>
-      {resolvedTab === 'chief-panel' && (
-        <ChiefArbiterPanelView
-          activeTournamentId={activeTournamentId}
-          onSelectTournamentId={setActiveTournamentId}
-          onWaitingCountChange={setWaitingBadgeCount}
-        />
+      <Suspense fallback={<ViewFallback />}>
+        {resolvedTab === 'chief-panel' && (
+          <ChiefArbiterPanelView
+            activeTournamentId={activeTournamentId}
+            onSelectTournamentId={setActiveTournamentId}
+            onWaitingCountChange={setWaitingBadgeCount}
+          />
+        )}
+        {resolvedTab === 'my-boards' && (
+          <ArbiterBoardsView
+            activeTournamentId={activeTournamentId}
+            onSelectTournamentId={setActiveTournamentId}
+            onRejectedCountChange={setRejectedBadgeCount}
+          />
+        )}
+        {resolvedTab === 'round-sync' && <RoundSyncAndBoardsView />}
+        {resolvedTab === 'tournaments' && <TournamentsView />}
+        {resolvedTab === 'history' && <ResultHistoryView />}
+        {resolvedTab === 'arbiters' && <ArbitersView />}
+      </Suspense>
+      {directShowroomOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center">
+              <div className="w-8 h-8 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+            </div>
+          }
+        >
+          <ShowroomModal
+            open={directShowroomOpen}
+            onClose={() => {
+              setDirectShowroomOpen(false);
+              setDirectShowroomId('');
+              clearShowroomUrlParam();
+            }}
+            allowSelection
+            initialTournamentId={directShowroomId || undefined}
+          />
+        </Suspense>
       )}
-      {resolvedTab === 'my-boards' && (
-        <ArbiterBoardsView
-          activeTournamentId={activeTournamentId}
-          onSelectTournamentId={setActiveTournamentId}
-          onRejectedCountChange={setRejectedBadgeCount}
-        />
-      )}
-      {resolvedTab === 'round-sync' && <RoundSyncAndBoardsView />}
-      {resolvedTab === 'tournaments' && <TournamentsView />}
-      {resolvedTab === 'history' && <ResultHistoryView />}
-      {resolvedTab === 'arbiters' && <ArbitersView />}
-      <ShowroomModal
-        open={directShowroomOpen}
-        onClose={() => {
-          setDirectShowroomOpen(false);
-          setDirectShowroomId('');
-          clearShowroomUrlParam();
-        }}
-        allowSelection
-        initialTournamentId={directShowroomId || undefined}
-      />
     </AppShell>
   );
 }

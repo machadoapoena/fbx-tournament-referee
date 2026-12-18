@@ -673,10 +673,10 @@ export function RoundSyncAndBoardsView() {
     }
   };
 
-  const handlePrintPairings = () => {
+  const handlePrintPairings = async () => {
     setPrintMenuOpen(false);
     if (matches.length === 0) return;
-    const { count } = exportPairingsWallSheetPdf({
+    const { count } = await exportPairingsWallSheetPdf({
       tournament: selectedTournament,
       roundNumber: selectedRound,
       matches,
@@ -687,7 +687,7 @@ export function RoundSyncAndBoardsView() {
     });
   };
 
-  const handlePrintMatchSlips = (onlySelectedRange = false) => {
+  const handlePrintMatchSlips = async (onlySelectedRange = false) => {
     setPrintMenuOpen(false);
     if (matches.length === 0) return;
     const minB = Math.min(rangeStart, rangeEnd);
@@ -696,7 +696,7 @@ export function RoundSyncAndBoardsView() {
       ? matches.filter((m) => m.boardNumber >= minB && m.boardNumber <= maxB)
       : matches;
 
-    const { count } = exportMatchSlipsPdf({
+    const { count } = await exportMatchSlipsPdf({
       tournament: selectedTournament,
       roundNumber: selectedRound,
       matches: targetMatches,
@@ -1051,7 +1051,7 @@ export function RoundSyncAndBoardsView() {
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={handlePrintPairings}
+                    onClick={() => void handlePrintPairings()}
                     className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
                   >
                     <FileText className="w-4 h-4 text-[#0F1E36] dark:text-slate-300 shrink-0" />
@@ -1060,7 +1060,7 @@ export function RoundSyncAndBoardsView() {
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => handlePrintMatchSlips(false)}
+                    onClick={() => void handlePrintMatchSlips(false)}
                     className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
                   >
                     <Printer className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -1071,7 +1071,7 @@ export function RoundSyncAndBoardsView() {
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={() => handlePrintMatchSlips(true)}
+                      onClick={() => void handlePrintMatchSlips(true)}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer text-left"
                     >
                       <Printer className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />

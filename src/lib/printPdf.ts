@@ -1,5 +1,4 @@
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import type { jsPDF as JsPDFType } from 'jspdf';
 import type { MatchRecord, TournamentRecord } from '../types/chessArbiter';
 
 function isNonPlayable(match: MatchRecord): boolean {
@@ -52,11 +51,15 @@ export interface ExportPairingsPdfOptions {
   matches: MatchRecord[];
 }
 
-export function exportPairingsWallSheetPdf({
+export async function exportPairingsWallSheetPdf({
   tournament,
   roundNumber,
   matches,
-}: ExportPairingsPdfOptions): { fileName: string; count: number } {
+}: ExportPairingsPdfOptions): Promise<{ fileName: string; count: number }> {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+  ]);
   const sorted = [...matches].sort((a, b) => a.boardNumber - b.boardNumber);
   const pdf = new jsPDF({
     orientation: 'portrait',
@@ -169,18 +172,18 @@ export interface ExportMatchSlipsPdfOptions {
   rangeSuffix?: string;
 }
 
-function drawCheckbox(pdf: jsPDF, x: number, y: number, size = 3.2) {
+function drawCheckbox(pdf: JsPDFType, x: number, y: number, size = 3.2) {
   pdf.setDrawColor(51, 65, 85);
   pdf.setLineWidth(0.35);
   pdf.rect(x, y, size, size, 'S');
 }
 
-export function exportMatchSlipsPdf({
+export async function exportMatchSlipsPdf({
   tournament,
   roundNumber,
   matches,
   rangeSuffix,
-}: ExportMatchSlipsPdfOptions): { fileName: string; count: number } {
+}: ExportMatchSlipsPdfOptions): Promise<{ fileName: string; count: number }> {
   const playable = [...matches]
     .filter((m) => !isNonPlayable(m))
     .sort((a, b) => a.boardNumber - b.boardNumber);
@@ -189,6 +192,7 @@ export function exportMatchSlipsPdf({
     return { fileName: '', count: 0 };
   }
 
+  const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',

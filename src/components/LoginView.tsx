@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -18,7 +18,10 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { clearShowroomUrlParam, getInitialShowroomTournamentId } from '../lib/showroomUrl';
 import { PWAInstallButton } from './PWAInstallButton';
-import { ShowroomModal } from './ShowroomModal';
+
+const ShowroomModal = lazy(() =>
+  import('./ShowroomModal').then((m) => ({ default: m.ShowroomModal })),
+);
 
 function translateAuthError(error: unknown): { message: string; showProviderGuide?: boolean } {
   const code = (error as { code?: string })?.code || '';
@@ -569,16 +572,26 @@ export function LoginView() {
         </div>
       </div>
 
-      <ShowroomModal
-        open={showroomOpen}
-        onClose={() => {
-          setShowroomOpen(false);
-          setDirectShowroomId('');
-          clearShowroomUrlParam();
-        }}
-        allowSelection
-        initialTournamentId={directShowroomId || undefined}
-      />
+      {showroomOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center">
+              <div className="w-8 h-8 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+            </div>
+          }
+        >
+          <ShowroomModal
+            open={showroomOpen}
+            onClose={() => {
+              setShowroomOpen(false);
+              setDirectShowroomId('');
+              clearShowroomUrlParam();
+            }}
+            allowSelection
+            initialTournamentId={directShowroomId || undefined}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
