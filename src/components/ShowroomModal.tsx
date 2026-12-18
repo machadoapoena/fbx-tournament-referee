@@ -62,6 +62,7 @@ export function ShowroomModal({
 }: ShowroomModalProps) {
   const [viewTab, setViewTab] = useState<'BOARDS' | 'STANDINGS'>('BOARDS');
   const [carouselIndex, setCarouselIndex] = useState(0);
+  const [carouselResetTick, setCarouselResetTick] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [isTvMode, setIsTvMode] = useState(false);
   const [tvAutoRotateTabs, setTvAutoRotateTabs] = useState(false);
@@ -436,11 +437,11 @@ export function ShowroomModal({
 
   useEffect(() => {
     if (!open || isPaused || viewTab !== 'BOARDS' || showroomSlides.length <= 1) return;
-    const timer = window.setInterval(() => {
+    const timer = window.setTimeout(() => {
       setCarouselIndex((prev) => (prev + 1) % showroomSlides.length);
     }, 5000);
-    return () => window.clearInterval(timer);
-  }, [open, isPaused, viewTab, showroomSlides.length]);
+    return () => window.clearTimeout(timer);
+  }, [open, isPaused, viewTab, showroomSlides.length, carouselIndex, carouselResetTick]);
 
   const filteredOfficialRows = useMemo(() => {
     const rows = officialStandings?.standings || [];
@@ -1094,9 +1095,10 @@ export function ShowroomModal({
                       )}
                       <button
                         type="button"
-                        onClick={() =>
-                          setCarouselIndex((prev) => (prev - 1 + totalSlides) % totalSlides)
-                        }
+                        onClick={() => {
+                          setCarouselIndex((prev) => (prev - 1 + totalSlides) % totalSlides);
+                          setCarouselResetTick((t) => t + 1);
+                        }}
                         aria-label="Partida anterior"
                         className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
                       >
@@ -1107,9 +1109,10 @@ export function ShowroomModal({
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
-                          setCarouselIndex((prev) => (prev + 1) % totalSlides)
-                        }
+                        onClick={() => {
+                          setCarouselIndex((prev) => (prev + 1) % totalSlides);
+                          setCarouselResetTick((t) => t + 1);
+                        }}
                         aria-label="Próxima partida"
                         className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
                       >
@@ -1231,7 +1234,7 @@ export function ShowroomModal({
                   {totalSlides > 1 && !isPaused && (
                     <div className="mt-5 h-0.5 w-full bg-slate-800/80 rounded-full overflow-hidden">
                       <motion.div
-                        key={`${currentSlide.id}-${safeIndex}`}
+                        key={`${currentSlide.id}-${safeIndex}-${carouselResetTick}`}
                         initial={{ scaleX: 0 }}
                         animate={{ scaleX: 1 }}
                         transition={{ duration: 5, ease: 'linear' }}
@@ -1392,7 +1395,10 @@ export function ShowroomModal({
                         key={m.id}
                         type="button"
                         onClick={() => {
-                          if (slideIdx >= 0) setCarouselIndex(slideIdx);
+                          if (slideIdx >= 0) {
+                            setCarouselIndex(slideIdx);
+                            setCarouselResetTick((t) => t + 1);
+                          }
                         }}
                         title={`Mesa ${String(m.boardNumber).padStart(2, '0')}: ${m.whitePlayerName} × ${m.blackPlayerName}`}
                         className={`aspect-square min-h-[86px] rounded-xl border-2 p-2.5 flex flex-col justify-between text-left transition-all duration-500 ease-out cursor-pointer ${tileStyle} ${
