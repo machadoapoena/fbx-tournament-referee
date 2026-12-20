@@ -40,7 +40,7 @@ export interface ShowroomApiResult<T = unknown> {
 const VALID_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const TOURNAMENTS_CACHE_TTL_MS = 60_000;
 const MATCHES_CACHE_TTL_MS = 15_000;
-const FORCE_REFRESH_MIN_INTERVAL_MS = 5_000;
+const FORCE_REFRESH_MIN_INTERVAL_MS = 1_000;
 const FETCH_TIMEOUT_MS = 8_000;
 
 let cachedFirebaseConfig: FirebaseRuntimeConfig | null = null;
@@ -208,6 +208,13 @@ async function getShowroomTournaments(forceRefresh: boolean): Promise<{
           };
         });
         const ts = Date.now();
+        const validIds = new Set(list.map((t) => t.id));
+        for (const key of matchesCache.keys()) {
+          const tid = key.split('::')[0];
+          if (!validIds.has(tid)) {
+            matchesCache.delete(key);
+          }
+        }
         tournamentsCache = {
           fetchedAt: ts,
           expiresAt: ts + TOURNAMENTS_CACHE_TTL_MS,

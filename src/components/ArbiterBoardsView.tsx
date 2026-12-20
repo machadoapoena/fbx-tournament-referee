@@ -228,10 +228,18 @@ export function ArbiterBoardsView({
 
   useEffect(() => {
     if (!authReady || !user) return;
-    if (tournaments.length > 0 && !selectedTournamentId) {
+    if (tournaments.length === 0) {
+      if (selectedTournamentId) {
+        setSelectedTournamentId('');
+        onSelectTournamentId?.('');
+      }
+      return;
+    }
+    if (!selectedTournamentId || !tournaments.some((t) => t.id === selectedTournamentId)) {
       const activeOne = tournaments.find((t) => t.status === 'EM_ANDAMENTO') || tournaments[0];
       setSelectedTournamentId(activeOne.id);
       onSelectTournamentId?.(activeOne.id);
+      setSelectedRound(1);
     }
   }, [authReady, user, tournaments, selectedTournamentId, onSelectTournamentId]);
 
@@ -414,9 +422,18 @@ export function ArbiterBoardsView({
   }, [matches, loading]);
 
   const roundOptions = useMemo(() => {
-    const count = Math.max(selectedTournament?.roundsCount || 6, 1);
+    if (!selectedTournament) return [];
+    const count = Math.max(selectedTournament.roundsCount || 6, 1);
     return Array.from({ length: count }, (_, i) => i + 1);
-  }, [selectedTournament?.roundsCount]);
+  }, [selectedTournament]);
+
+  useEffect(() => {
+    if (!selectedTournament) return;
+    const maxRounds = Math.max(selectedTournament.roundsCount || 6, 1);
+    if (selectedRound > maxRounds) {
+      setSelectedRound(1);
+    }
+  }, [selectedTournament, selectedRound]);
 
   const scopedMatches = useMemo(() => {
     if (!hasGlobalBoardAccess || boardScope === 'ALL' || !user) return matches;
@@ -814,9 +831,10 @@ export function ArbiterBoardsView({
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
           <div className="sm:col-span-8">
             <select
+              disabled={tournaments.length === 0}
               value={selectedTournamentId}
               onChange={(e) => handleTournamentChange(e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 disabled:opacity-60"
             >
               {tournaments.length === 0 && <option value="">Nenhum torneio disponível</option>}
               {tournaments.map((t) => (
@@ -829,10 +847,12 @@ export function ArbiterBoardsView({
 
           <div className="sm:col-span-4">
             <select
-              value={selectedRound}
+              disabled={!selectedTournament}
+              value={selectedTournament ? selectedRound : ''}
               onChange={(e) => setSelectedRound(Number(e.target.value))}
-              className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 disabled:opacity-60"
             >
+              {roundOptions.length === 0 && <option value="">—</option>}
               {roundOptions.map((r) => (
                 <option key={r} value={r}>
                   Rodada {r}

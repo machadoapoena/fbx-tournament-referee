@@ -125,11 +125,24 @@ export function RoundSyncAndBoardsView() {
     [tournaments, selectedTournamentId],
   );
 
-  // Select default tournament once shared list is available
+  // Select default tournament once shared list is available and clear/reassign if deleted
   useEffect(() => {
-    if (tournaments.length > 0 && !selectedTournamentId) {
+    const validIds = new Set(tournaments.map((t) => t.id));
+    for (const cachedId of playersCacheRef.current.keys()) {
+      if (!validIds.has(cachedId)) {
+        playersCacheRef.current.delete(cachedId);
+      }
+    }
+    if (tournaments.length === 0) {
+      if (selectedTournamentId) {
+        setSelectedTournamentId('');
+      }
+      return;
+    }
+    if (!selectedTournamentId || !validIds.has(selectedTournamentId)) {
       const preferred = tournaments.find((t) => t.status === 'EM_ANDAMENTO') || tournaments[0];
       setSelectedTournamentId(preferred.id);
+      setSelectedRound(1);
     }
   }, [tournaments, selectedTournamentId]);
 
@@ -218,9 +231,18 @@ export function RoundSyncAndBoardsView() {
   }, [authReady, user, canManage, selectedTournamentId, selectedRound]);
 
   const roundOptions = useMemo(() => {
-    const count = Math.max(selectedTournament?.roundsCount || 6, discoveredRounds.length, 1);
+    if (!selectedTournament) return [];
+    const count = Math.max(selectedTournament.roundsCount || 6, discoveredRounds.length, 1);
     return Array.from({ length: count }, (_, i) => i + 1);
-  }, [selectedTournament?.roundsCount, discoveredRounds.length]);
+  }, [selectedTournament, discoveredRounds.length]);
+
+  useEffect(() => {
+    if (!selectedTournament) return;
+    const maxRounds = Math.max(selectedTournament.roundsCount || 6, discoveredRounds.length, 1);
+    if (selectedRound > maxRounds) {
+      setSelectedRound(1);
+    }
+  }, [selectedTournament, discoveredRounds.length, selectedRound]);
 
   const handleFetchFromChessResults = async (targetRound = selectedRound) => {
     if (!selectedTournament?.chessResultsUrl) {
@@ -801,13 +823,14 @@ export function RoundSyncAndBoardsView() {
             </label>
             <select
               disabled={!selectedTournament}
-              value={selectedRound}
+              value={selectedTournament ? selectedRound : ''}
               onChange={(e) => {
                 setSelectedRound(Number(e.target.value));
                 setPreviewPairings(null);
               }}
-              className="w-full min-h-[42px] px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              className="w-full min-h-[42px] px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 disabled:opacity-60"
             >
+              {roundOptions.length === 0 && <option value="">—</option>}
               {roundOptions.map((r) => (
                 <option key={r} value={r}>
                   Rodada {r}

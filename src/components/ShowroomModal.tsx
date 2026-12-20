@@ -118,6 +118,19 @@ export function ShowroomModal({
 
   const [lastMatchesSyncAt, setLastMatchesSyncAt] = useState<string | null>(null);
   const tournamentsFetchedAtRef = useRef<number>(0);
+  const [tournamentsRevision, setTournamentsRevision] = useState(0);
+
+  useEffect(() => {
+    const onTournamentsChanged = () => {
+      tournamentsFetchedAtRef.current = 0;
+      setTournaments([]);
+      setSelectedTournamentId('');
+      setInternalMatches([]);
+      setTournamentsRevision((n) => n + 1);
+    };
+    window.addEventListener('chess-arbiter:tournaments-changed', onTournamentsChanged);
+    return () => window.removeEventListener('chess-arbiter:tournaments-changed', onTournamentsChanged);
+  }, []);
 
   useEffect(() => {
     if (open && allowSelection && initialTournamentId) {
@@ -149,12 +162,19 @@ export function ShowroomModal({
           const active = list.find((t) => t.status === 'EM_ANDAMENTO') || list[0];
           return active.id;
         });
+      } else {
+        setSelectedTournamentId('');
+        setInternalMatches([]);
       }
     };
 
     (async () => {
       try {
-        const res = await fetch('/api/showroom?type=tournaments');
+        const endpoint =
+          tournamentsRevision > 0
+            ? '/api/showroom?type=tournaments&forceRefresh=1'
+            : '/api/showroom?type=tournaments';
+        const res = await fetch(endpoint);
         if (res.ok) {
           const data = (await res.json()) as { tournaments?: TournamentRecord[] };
           if (Array.isArray(data.tournaments)) {
@@ -187,7 +207,7 @@ export function ShowroomModal({
     return () => {
       cancelled = true;
     };
-  }, [open, allowSelection, tournaments.length]);
+  }, [open, allowSelection, tournaments.length, tournamentsRevision, initialTournamentId]);
 
   const selectedTournament = useMemo(
     () => tournaments.find((t) => t.id === selectedTournamentId) || null,
@@ -195,9 +215,10 @@ export function ShowroomModal({
   );
 
   const roundOptions = useMemo(() => {
+    if (allowSelection && !selectedTournament) return [];
     const count = Math.max(selectedTournament?.roundsCount || 6, 1);
     return Array.from({ length: count }, (_, i) => i + 1);
-  }, [selectedTournament?.roundsCount]);
+  }, [allowSelection, selectedTournament]);
 
   // Clamp selectedRound when switching to a tournament with fewer rounds
   useEffect(() => {
@@ -921,11 +942,12 @@ export function ShowroomModal({
                 </label>
                 <select
                   id="showroom-round"
-                  value={selectedRound}
+                  value={selectedTournamentId ? selectedRound : ''}
                   onChange={(e) => setSelectedRound(Number(e.target.value))}
                   disabled={!selectedTournamentId}
-                  className="w-full min-h-[40px] px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200"
+                  className="w-full min-h-[40px] px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200 disabled:opacity-60"
                 >
+                  {roundOptions.length === 0 && <option value="">—</option>}
                   {roundOptions.map((r) => (
                     <option key={r} value={r}>
                       Rodada {r}

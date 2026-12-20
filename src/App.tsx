@@ -86,11 +86,17 @@ function ChessArbiterContent() {
     });
   }, [profile]);
 
-  // Select default tournament from shared session cache
+  // Select default tournament from shared session cache and clear/reassign if deleted
   useEffect(() => {
-    if (!profile?.active || activeTournamentId || tournaments.length === 0) return;
-    const preferred = tournaments.find((t) => t.status === 'EM_ANDAMENTO') || tournaments[0];
-    setActiveTournamentId(preferred.id);
+    if (!profile?.active) return;
+    if (tournaments.length === 0) {
+      if (activeTournamentId) setActiveTournamentId('');
+      return;
+    }
+    if (!activeTournamentId || !tournaments.some((t) => t.id === activeTournamentId)) {
+      const preferred = tournaments.find((t) => t.status === 'EM_ANDAMENTO') || tournaments[0];
+      setActiveTournamentId(preferred.id);
+    }
   }, [profile?.active, activeTournamentId, tournaments]);
 
   const isAdmin = profile?.role === 'ADMINISTRADOR';

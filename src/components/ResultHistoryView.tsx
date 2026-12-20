@@ -49,7 +49,11 @@ export function ResultHistoryView() {
   const [searchTerm, setSearchTerm] = useState('');
 
   useEffect(() => {
-    if (tournaments.length > 0 && !selectedTournamentId) {
+    if (tournaments.length === 0) {
+      if (selectedTournamentId) setSelectedTournamentId('');
+      return;
+    }
+    if (!selectedTournamentId || !tournaments.some((t) => t.id === selectedTournamentId)) {
       setSelectedTournamentId(tournaments[0].id);
     }
   }, [tournaments, selectedTournamentId]);
@@ -274,12 +278,13 @@ export function ResultHistoryView() {
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 grid grid-cols-1 md:grid-cols-12 gap-3">
         <div className="md:col-span-5">
           <select
+            disabled={tournaments.length === 0}
             value={selectedTournamentId}
             onChange={(e) => {
               setSelectedTournamentId(e.target.value);
               setSuccessMsg(null);
             }}
-            className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+            className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg disabled:opacity-60"
           >
             {tournaments.length === 0 && <option value="">Nenhum torneio cadastrado</option>}
             {tournaments.map((t) => (

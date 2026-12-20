@@ -285,10 +285,18 @@ export function ChiefArbiterPanelView({
       setLoading(false);
       return;
     }
-    if (tournaments.length > 0 && !selectedTournamentId) {
+    if (tournaments.length === 0) {
+      if (selectedTournamentId) {
+        setSelectedTournamentId('');
+        onSelectTournamentId?.('');
+      }
+      return;
+    }
+    if (!selectedTournamentId || !tournaments.some((t) => t.id === selectedTournamentId)) {
       const active = tournaments.find((t) => t.status === 'EM_ANDAMENTO') || tournaments[0];
       setSelectedTournamentId(active.id);
       onSelectTournamentId?.(active.id);
+      setSelectedRound(1);
     }
   }, [authReady, user, canVerify, tournaments, selectedTournamentId, onSelectTournamentId]);
 
@@ -401,9 +409,18 @@ export function ChiefArbiterPanelView({
   }, [authReady, user, canVerify, selectedTournamentId, selectedRound]);
 
   const roundOptions = useMemo(() => {
-    const count = Math.max(selectedTournament?.roundsCount || 6, 1);
+    if (!selectedTournament) return [];
+    const count = Math.max(selectedTournament.roundsCount || 6, 1);
     return Array.from({ length: count }, (_, i) => i + 1);
-  }, [selectedTournament?.roundsCount]);
+  }, [selectedTournament]);
+
+  useEffect(() => {
+    if (!selectedTournament) return;
+    const maxRounds = Math.max(selectedTournament.roundsCount || 6, 1);
+    if (selectedRound > maxRounds) {
+      setSelectedRound(1);
+    }
+  }, [selectedTournament, selectedRound]);
 
   const arbiterOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -1214,7 +1231,7 @@ export function ChiefArbiterPanelView({
                 )}
               </div>
 
-              {roundMeta?.status !== 'FINALIZADA' && (
+              {selectedTournament && roundMeta?.status !== 'FINALIZADA' && (
                 <button
                   type="button"
                   disabled={busyAction}
@@ -1237,9 +1254,10 @@ export function ChiefArbiterPanelView({
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
           <div className="md:col-span-6">
             <select
+              disabled={tournaments.length === 0}
               value={selectedTournamentId}
               onChange={(e) => handleTournamentChange(e.target.value)}
-              className="w-full min-h-[42px] px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full min-h-[42px] px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg disabled:opacity-60"
             >
               {tournaments.length === 0 && <option value="">Nenhum torneio cadastrado</option>}
               {tournaments.map((t) => (
@@ -1252,10 +1270,16 @@ export function ChiefArbiterPanelView({
 
           <div className="md:col-span-3">
             <select
-              value={selectedRound}
+              disabled={!selectedTournament}
+              value={selectedTournament ? selectedRound : ''}
               onChange={(e) => setSelectedRound(Number(e.target.value))}
-              className="w-full min-h-[42px] px-3 py-2 text-sm font-mono font-semibold bg-black text-white border border-black dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200"
+              className="w-full min-h-[42px] px-3 py-2 text-sm font-mono font-semibold bg-black text-white border border-black dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200 disabled:opacity-50"
             >
+              {roundOptions.length === 0 && (
+                <option value="" className="bg-black text-white">
+                  —
+                </option>
+              )}
               {roundOptions.map((r) => (
                 <option key={r} value={r} className="bg-black text-white">
                   Rodada {r}

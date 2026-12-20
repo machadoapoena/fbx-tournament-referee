@@ -117,6 +117,7 @@ export function TournamentsView() {
   const [inspectLoading, setInspectLoading] = useState(false);
   const [playerSearch, setPlayerSearch] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingTournamentId, setDeletingTournamentId] = useState<string | null>(null);
   const [qrTournament, setQrTournament] = useState<TournamentRecord | null>(null);
 
   const excelInputRef = useRef<HTMLInputElement | null>(null);
@@ -409,6 +410,8 @@ export function TournamentsView() {
       });
       setFormOpen(false);
       await fetchData();
+      window.dispatchEvent(new Event('chess-arbiter:tournaments-changed'));
+      void fetch('/api/showroom?type=tournaments&forceRefresh=1').catch(() => {});
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -451,18 +454,59 @@ export function TournamentsView() {
     }
   };
 
+  const deleteSubcollectionInBatches = async (
+    tournamentId: string,
+    subcollectionName: 'result_history' | 'matches' | 'rounds' | 'players',
+  ) => {
+    const colRef = collection(db, 'tournaments', tournamentId, subcollectionName);
+    while (true) {
+      const snap = await getDocs(query(colRef, limit(400)));
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      snap.docs.forEach((docSnap) => {
+        batch.delete(docSnap.ref);
+      });
+      await batch.commit();
+      if (snap.size < 400) break;
+    }
+  };
+
   const handleDeleteTournament = async (tournament: TournamentRecord) => {
-    if (!isAdmin) return;
+    if (!isAdmin || deletingTournamentId) return;
+    setDeletingTournamentId(tournament.id);
+    setFeedback(null);
     try {
+      // Remove subcollections while parent doc still exists (result_history rule checks parent exists)
+      await deleteSubcollectionInBatches(tournament.id, 'result_history');
+      await deleteSubcollectionInBatches(tournament.id, 'matches');
+      await deleteSubcollectionInBatches(tournament.id, 'rounds');
+      await deleteSubcollectionInBatches(tournament.id, 'players');
       await deleteDoc(doc(db, 'tournaments', tournament.id));
+
       setConfirmDeleteId(null);
+      if (inspectingTournament?.id === tournament.id) {
+        setInspectingTournament(null);
+        setInspectedPlayers([]);
+      }
+      if (qrTournament?.id === tournament.id) {
+        setQrTournament(null);
+      }
+      if (editingTournament?.id === tournament.id) {
+        setFormOpen(false);
+        setEditingTournament(null);
+      }
+
       setTournaments((prev) => prev.filter((t) => t.id !== tournament.id));
-      setFeedback({ type: 'success', text: `Torneio "${tournament.name}" removido.` });
+      window.dispatchEvent(new Event('chess-arbiter:tournaments-changed'));
+      void fetch('/api/showroom?type=tournaments&forceRefresh=1').catch(() => {});
+      setFeedback({ type: 'success', text: `Torneio "${tournament.name}" e todos os seus dados foram removidos.` });
     } catch (err) {
       setFeedback({
         type: 'error',
         text: formatReadableError(err, 'Não foi possível remover o torneio.'),
       });
+    } finally {
+      setDeletingTournamentId(null);
     }
   };
 
@@ -996,15 +1040,17 @@ export function TournamentsView() {
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
+                          disabled={deletingTournamentId === t.id}
                           onClick={() => void handleDeleteTournament(t)}
-                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-red-600 rounded-lg cursor-pointer"
+                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-red-600 rounded-lg disabled:opacity-60 cursor-pointer"
                         >
-                          Confirmar
+                          {deletingTournamentId === t.id ? 'Excluindo...' : 'Confirmar'}
                         </button>
                         <button
                           type="button"
+                          disabled={deletingTournamentId === t.id}
                           onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[38px] px-2.5 py-1.5 text-xs font-medium text-slate-500 cursor-pointer"
+                          className="min-h-[38px] px-2.5 py-1.5 text-xs font-medium text-slate-500 disabled:opacity-50 cursor-pointer"
                         >
                           Cancelar
                         </button>
