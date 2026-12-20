@@ -21,11 +21,13 @@ import {
   RotateCcw,
   Search,
   Send,
+  Sun,
   X,
   Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTournamentData } from '../context/TournamentDataContext';
+import { useWakeLock } from '../hooks/useWakeLock';
 import {
   formatMatchArbitersLabel,
   getMatchAssignedArbiters,
@@ -149,6 +151,14 @@ export function ArbiterBoardsView({
       return true;
     }
   });
+  const [keepScreenAwake, setKeepScreenAwake] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('chess-arbiter:keep-screen-awake') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const { supported: wakeLockSupported, active: wakeLockActive } = useWakeLock(keepScreenAwake);
   const [expandedWoIds, setExpandedWoIds] = useState<Record<string, boolean>>({});
   const [undoToast, setUndoToast] = useState<{
     tournamentId: string;
@@ -182,6 +192,18 @@ export function ArbiterBoardsView({
     } catch {
       // Ignore storage errors in restricted browsing contexts
     }
+  };
+
+  const toggleKeepScreenAwake = () => {
+    setKeepScreenAwake((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('chess-arbiter:keep-screen-awake', String(next));
+      } catch {
+        // Ignore storage errors in restricted browsing contexts
+      }
+      return next;
+    });
   };
 
   useEffect(() => {
@@ -728,34 +750,64 @@ export function ArbiterBoardsView({
             </p>
           </div>
 
-          <div
-            role="group"
-            aria-label="Modo de envio de resultado"
-            className="inline-flex items-center p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start sm:self-auto shrink-0"
-          >
-            <button
-              type="button"
-              onClick={() => updateQuickTapMode(true)}
-              className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                quickTapMode
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+            {wakeLockSupported && (
+              <button
+                type="button"
+                onClick={toggleKeepScreenAwake}
+                aria-pressed={keepScreenAwake}
+                aria-label={
+                  keepScreenAwake
+                    ? 'Desativar tela sempre ativa'
+                    : 'Manter tela sempre ativa durante a rodada'
+                }
+                title={
+                  wakeLockActive
+                    ? 'Tela sempre ativa ligada (impede bloqueio automático)'
+                    : 'Manter tela do celular sempre ativa durante a rodada'
+                }
+                className={`min-h-[40px] sm:min-h-[38px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                  keepScreenAwake
+                    ? wakeLockActive
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5 shrink-0" />
+                <span>Tela ativa</span>
+              </button>
+            )}
+
+            <div
+              role="group"
+              aria-label="Modo de envio de resultado"
+              className="inline-flex items-center p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
             >
-              <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-              1 toque
-            </button>
-            <button
-              type="button"
-              onClick={() => updateQuickTapMode(false)}
-              className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                !quickTapMode
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              Confirmar
-            </button>
+              <button
+                type="button"
+                onClick={() => updateQuickTapMode(true)}
+                className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  quickTapMode
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                1 toque
+              </button>
+              <button
+                type="button"
+                onClick={() => updateQuickTapMode(false)}
+                className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  !quickTapMode
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                Confirmar
+              </button>
+            </div>
           </div>
         </div>
 

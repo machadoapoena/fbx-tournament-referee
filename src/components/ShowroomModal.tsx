@@ -24,15 +24,19 @@ import {
   MonitorPlay,
   Pause,
   Play,
+  QrCode,
   RefreshCw,
   Search,
+  Sun,
   Trophy,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { useWakeLock } from '../hooks/useWakeLock';
 import { db } from '../lib/firebase';
 import { formatReadableError } from '../lib/firestoreErrors';
 import { getPlayerOutcomes, isNonPlayableMatch } from '../lib/matchOutcomes';
+import { buildShowroomPublicUrl } from '../lib/showroomUrl';
 import {
   MATCH_STATUS_LABELS,
   type ImportedStandingsResponse,
@@ -45,6 +49,7 @@ import { PlayerOutcomeTag } from './PlayerOutcomeTag';
 interface ShowroomModalProps {
   open: boolean;
   onClose: () => void;
+  tournamentId?: string;
   tournamentName?: string;
   chessResultsUrl?: string;
   roundNumber?: number;
@@ -64,6 +69,7 @@ function normalizeSearchText(value: string): string {
 export function ShowroomModal({
   open,
   onClose,
+  tournamentId: externalTournamentId,
   tournamentName: externalTournamentName,
   chessResultsUrl: externalChessResultsUrl,
   roundNumber: externalRoundNumber = 1,
@@ -77,11 +83,18 @@ export function ShowroomModal({
   const [isPaused, setIsPaused] = useState(false);
   const [isTvMode, setIsTvMode] = useState(false);
   const [tvAutoRotateTabs, setTvAutoRotateTabs] = useState(false);
+  const [tvWakeLockEnabled, setTvWakeLockEnabled] = useState(true);
+  const [showTvQr, setShowTvQr] = useState(true);
+  const [tvQrDataUrl, setTvQrDataUrl] = useState('');
   const [boardSearch, setBoardSearch] = useState('');
   const [boardStatusFilter, setBoardStatusFilter] = useState<'ALL' | 'IN_PROGRESS' | 'APPROVED'>('ALL');
   const [boardLayout, setBoardLayout] = useState<'GRID' | 'LIST'>('GRID');
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nativeFullscreenRef = useRef(false);
+
+  const { supported: wakeLockSupported, active: wakeLockActive } = useWakeLock(
+    open && isTvMode && tvWakeLockEnabled,
+  );
 
   // Official Standings state (Chess-Results)
   const [standingsSearch, setStandingsSearch] = useState('');
@@ -296,6 +309,9 @@ export function ShowroomModal({
     };
   }, [open, allowSelection, selectedTournamentId, selectedRound, viewTab, isTvMode, tvAutoRotateTabs, fetchPublicMatches]);
 
+  const activeTournamentId = allowSelection
+    ? selectedTournamentId
+    : externalTournamentId || '';
   const activeChessResultsUrl = allowSelection
     ? selectedTournament?.chessResultsUrl
     : externalChessResultsUrl;
@@ -548,6 +564,44 @@ export function ShowroomModal({
     return () => window.clearInterval(timer);
   }, [open, isTvMode, tvAutoRotateTabs]);
 
+  // Lazy-generate QR Code locally only when TV Mode and QR overlay are active
+  useEffect(() => {
+    if (!open || !isTvMode || !showTvQr || !activeTournamentId) {
+      setTvQrDataUrl('');
+      return;
+    }
+
+    let cancelled = false;
+    const publicUrl = buildShowroomPublicUrl(activeTournamentId);
+
+    import('qrcode')
+      .then(({ default: QRCode }) =>
+        QRCode.toDataURL(publicUrl, {
+          width: 180,
+          margin: 1,
+          errorCorrectionLevel: 'M',
+          color: {
+            dark: '#0F1E36',
+            light: '#FFFFFF',
+          },
+        }),
+      )
+      .then((dataUrl) => {
+        if (!cancelled) {
+          setTvQrDataUrl(dataUrl);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTvQrDataUrl('');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isTvMode, showTvQr, activeTournamentId]);
+
   if (!open) return null;
 
   const totalSlides = showroomSlides.length;
@@ -573,8 +627,8 @@ export function ShowroomModal({
         ref={containerRef}
         className={
           isTvMode
-            ? 'w-screen h-screen bg-slate-950 text-white flex flex-col overflow-hidden'
-            : 'max-w-7xl w-full max-h-[96vh] sm:max-h-[94vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden'
+            ? 'relative w-screen h-screen bg-slate-950 text-white flex flex-col overflow-hidden'
+            : 'relative max-w-7xl w-full max-h-[96vh] sm:max-h-[94vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden'
         }
       >
         {/* Modal / TV Header */}
@@ -698,6 +752,52 @@ export function ShowroomModal({
                   <span className="hidden md:inline">
                     {tvAutoRotateTabs ? 'Alternando TV' : 'Alternar telas'}
                   </span>
+                </button>
+              )}
+
+              {isTvMode && wakeLockSupported && (
+                <button
+                  type="button"
+                  onClick={() => setTvWakeLockEnabled((prev) => !prev)}
+                  aria-pressed={tvWakeLockEnabled}
+                  aria-label={
+                    tvWakeLockEnabled
+                      ? 'Desativar tela sempre ativa no Modo TV'
+                      : 'Manter tela sempre ativa no Modo TV'
+                  }
+                  title={
+                    wakeLockActive
+                      ? 'Tela sempre ativa ligada (impede bloqueio automático)'
+                      : 'Manter tela sempre ativa no Modo TV'
+                  }
+                  className={`min-h-[40px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
+                    tvWakeLockEnabled
+                      ? wakeLockActive
+                        ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-200'
+                        : 'bg-slate-800 border-slate-600 text-slate-200'
+                      : 'bg-slate-900 hover:bg-slate-800 text-slate-400 border-slate-700'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden md:inline">Tela ativa</span>
+                </button>
+              )}
+
+              {isTvMode && activeTournamentId && (
+                <button
+                  type="button"
+                  onClick={() => setShowTvQr((prev) => !prev)}
+                  aria-pressed={showTvQr}
+                  aria-label={showTvQr ? 'Ocultar QR Code no Modo TV' : 'Exibir QR Code no Modo TV'}
+                  title={showTvQr ? 'Ocultar QR Code no canto da TV' : 'Exibir QR Code no canto da TV'}
+                  className={`hidden sm:inline-flex min-h-[38px] items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
+                    showTvQr
+                      ? 'bg-slate-800 border-slate-600 text-white'
+                      : 'bg-slate-900 hover:bg-slate-800 text-slate-400 border-slate-700'
+                  }`}
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">QR</span>
                 </button>
               )}
 
@@ -840,7 +940,11 @@ export function ShowroomModal({
         {/* Scrollable Showroom Body */}
         <div
           className={`flex-1 overflow-y-auto space-y-6 ${
-            isTvMode ? 'p-6 lg:p-8 max-w-[1600px] w-full mx-auto' : 'p-4 sm:p-6'
+            isTvMode
+              ? `p-6 lg:p-8 max-w-[1600px] w-full mx-auto ${
+                  showTvQr && tvQrDataUrl ? 'sm:pb-36' : ''
+                }`
+              : 'p-4 sm:p-6'
           }`}
         >
           {viewTab === 'STANDINGS' ? (
@@ -1935,6 +2039,22 @@ export function ShowroomModal({
             </>
           )}
         </div>
+
+        {/* Discreet Corner QR Code Overlay in TV Mode */}
+        {isTvMode && showTvQr && tvQrDataUrl && (
+          <div className="hidden sm:flex flex-col items-center gap-1.5 p-2 rounded-xl bg-slate-900/90 backdrop-blur-md border border-slate-700/80 shadow-2xl absolute bottom-4 right-4 z-30 pointer-events-none select-none">
+            <div className="bg-white p-1.5 rounded-lg">
+              <img
+                src={tvQrDataUrl}
+                alt="QR Code para acompanhar o torneio no celular"
+                className="w-20 h-20 block"
+              />
+            </div>
+            <span className="text-[10px] font-medium text-slate-300 tracking-tight whitespace-nowrap">
+              Acompanhe no celular
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
