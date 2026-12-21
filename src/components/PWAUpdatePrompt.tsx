@@ -64,7 +64,7 @@ export function PWAUpdatePrompt() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 right-4 left-4 sm:left-auto sm:max-w-sm z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-3.5 flex items-center justify-between gap-3"
+      className="fixed bottom-20 lg:bottom-4 right-4 left-4 sm:left-auto sm:max-w-sm z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-3.5 flex items-center justify-between gap-3"
     >
       <div className="min-w-0">
         <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">

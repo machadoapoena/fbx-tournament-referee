@@ -1407,7 +1407,7 @@ export function ArbiterBoardsView({
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 sm:bottom-5 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40"
+          className="fixed bottom-20 lg:bottom-5 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40"
         >
           <div className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xl border border-slate-700 dark:border-slate-300">
             <div className="min-w-0 flex items-center gap-2 text-xs">

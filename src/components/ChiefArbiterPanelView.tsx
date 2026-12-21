@@ -32,6 +32,7 @@ import {
   Printer,
   QrCode,
   Search,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
@@ -127,6 +128,25 @@ function ChiefStatusIcon({ status, nonPlayable }: { status: MatchStatus; nonPlay
   );
 }
 
+function formatBoardRanges(boardNumbers: number[]): string {
+  if (boardNumbers.length === 0) return '—';
+  const sorted = Array.from(new Set(boardNumbers)).sort((a, b) => a - b);
+  const ranges: string[] = [];
+  let start = sorted[0];
+  let end = sorted[0];
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i] === end + 1) {
+      end = sorted[i];
+    } else {
+      ranges.push(start === end ? String(start) : `${start}–${end}`);
+      start = sorted[i];
+      end = sorted[i];
+    }
+  }
+  ranges.push(start === end ? String(start) : `${start}–${end}`);
+  return ranges.join(', ');
+}
+
 
 interface ChiefArbiterPanelViewProps {
   activeTournamentId?: string;
@@ -167,6 +187,7 @@ export function ChiefArbiterPanelView({
   const [arbiterFilter, setArbiterFilter] = useState('ALL');
   const [boardFilter, setBoardFilter] = useState('');
   const [playerSearch, setPlayerSearch] = useState('');
+  const [showArbiterLoad, setShowArbiterLoad] = useState(false);
 
   // View Mode & Selection & Modals
   const [viewMode, setViewMode] = useState<'LIST' | 'GRID'>('LIST');
@@ -432,6 +453,94 @@ export function ChiefArbiterPanelView({
       }
     }
     return Array.from(map.values()).sort();
+  }, [matches]);
+
+  const arbiterLoadSummary = useMemo(() => {
+    interface ArbiterLoadAcc {
+      key: string;
+      name: string;
+      total: number;
+      pending: number;
+      waiting: number;
+      approved: number;
+      rejected: number;
+      boards: number[];
+    }
+
+    const byName = new Map<string, ArbiterLoadAcc>();
+    const unassigned: ArbiterLoadAcc = {
+      key: 'Sem árbitro',
+      name: 'Sem árbitro atribuído',
+      total: 0,
+      pending: 0,
+      waiting: 0,
+      approved: 0,
+      rejected: 0,
+      boards: [],
+    };
+
+    const addMatchToAcc = (acc: ArbiterLoadAcc, match: MatchRecord) => {
+      acc.total += 1;
+      acc.boards.push(match.boardNumber);
+      if (match.status === 'PENDENTE') acc.pending += 1;
+      else if (match.status === 'AGUARDANDO_CONFERENCIA') acc.waiting += 1;
+      else if (match.status === 'APROVADO') acc.approved += 1;
+      else if (match.status === 'REJEITADO') acc.rejected += 1;
+    };
+
+    for (const m of matches) {
+      if (isNonPlayableMatch(m)) continue;
+      const assigned = getMatchAssignedArbiters(m);
+      if (assigned.length === 0) {
+        addMatchToAcc(unassigned, m);
+        continue;
+      }
+      const seenNames = new Set<string>();
+      for (const arb of assigned) {
+        if (!arb.name || seenNames.has(arb.name)) continue;
+        seenNames.add(arb.name);
+        let acc = byName.get(arb.name);
+        if (!acc) {
+          acc = {
+            key: arb.name,
+            name: arb.name,
+            total: 0,
+            pending: 0,
+            waiting: 0,
+            approved: 0,
+            rejected: 0,
+            boards: [],
+          };
+          byName.set(arb.name, acc);
+        }
+        addMatchToAcc(acc, m);
+      }
+    }
+
+    const arbiters = Array.from(byName.values())
+      .map((item) => ({
+        ...item,
+        rangesLabel: formatBoardRanges(item.boards),
+        openOnFloor: item.pending + item.rejected,
+        isFinishedOnFloor: item.pending === 0 && item.rejected === 0,
+      }))
+      .sort((a, b) => {
+        if (a.openOnFloor !== b.openOnFloor) return b.openOnFloor - a.openOnFloor;
+        if (a.waiting !== b.waiting) return b.waiting - a.waiting;
+        if (a.total !== b.total) return b.total - a.total;
+        return a.name.localeCompare(b.name, 'pt-BR');
+      });
+
+    return {
+      unassigned:
+        unassigned.total > 0
+          ? {
+              ...unassigned,
+              rangesLabel: formatBoardRanges(unassigned.boards),
+            }
+          : null,
+      arbiters,
+    };
   }, [matches]);
 
   const metrics = useMemo(() => {
@@ -1566,7 +1675,7 @@ export function ChiefArbiterPanelView({
             )}
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 w-full sm:w-auto">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-2.5 min-w-0 w-full sm:w-auto">
             <input
               type="number"
               min={1}
@@ -1579,7 +1688,7 @@ export function ChiefArbiterPanelView({
             <select
               value={arbiterFilter}
               onChange={(e) => setArbiterFilter(e.target.value)}
-              className="flex-1 min-w-0 sm:flex-none sm:w-52 min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/15 dark:focus:ring-slate-100/15 truncate"
+              className="flex-1 min-w-[130px] sm:flex-none sm:w-48 min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/15 dark:focus:ring-slate-100/15 truncate"
             >
               <option value="ALL">Todos os árbitros</option>
               <option value="Sem árbitro">Sem árbitro atribuído</option>
@@ -1589,6 +1698,31 @@ export function ChiefArbiterPanelView({
                 </option>
               ))}
             </select>
+
+            {metrics.total > 0 && (
+              <button
+                type="button"
+                aria-expanded={showArbiterLoad}
+                onClick={() => setShowArbiterLoad((prev) => !prev)}
+                title="Ver resumo de mesas por árbitro em tempo real"
+                className={`min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  showArbiterLoad
+                    ? 'bg-[#0F1E36] text-white border-[#0F1E36] dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
+                    : arbiterLoadSummary.unassigned
+                      ? 'bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-800 hover:bg-amber-100/70'
+                      : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">Equipe</span>
+                <span className="hidden sm:inline">Por árbitro</span>
+                {arbiterLoadSummary.arbiters.length > 0 && (
+                  <span className="font-mono text-[11px] tabular-nums opacity-75">
+                    {arbiterLoadSummary.arbiters.length}
+                  </span>
+                )}
+              </button>
+            )}
 
             {(statusFilter !== 'ALL' ||
               arbiterFilter !== 'ALL' ||
@@ -1610,6 +1744,184 @@ export function ChiefArbiterPanelView({
             )}
           </div>
         </div>
+
+        {/* Collapsible Per-Arbiter Workload Summary */}
+        {showArbiterLoad && metrics.total > 0 && (
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  Carga por árbitro · Rodada {selectedRound}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Toque em um árbitro para filtrar suas mesas
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                {arbiterFilter !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setArbiterFilter('ALL')}
+                    className="font-medium text-slate-700 dark:text-slate-200 hover:underline cursor-pointer"
+                  >
+                    Mostrar todos
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowArbiterLoad(false)}
+                  className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  Recolher
+                </button>
+              </div>
+            </div>
+
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
+              {arbiterLoadSummary.unassigned && (() => {
+                const u = arbiterLoadSummary.unassigned;
+                const isSelected = arbiterFilter === 'Sem árbitro';
+                const approvedPct = (u.approved / u.total) * 100;
+                const waitingPct = (u.waiting / u.total) * 100;
+                const rejectedPct = (u.rejected / u.total) * 100;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setArbiterFilter((curr) => (curr === 'Sem árbitro' ? 'ALL' : 'Sem árbitro'))}
+                    className={`w-full min-h-[44px] py-2.5 px-2.5 text-left transition-colors cursor-pointer space-y-1.5 ${
+                      isSelected
+                        ? 'bg-amber-100/80 dark:bg-amber-950/50'
+                        : 'bg-amber-50/50 hover:bg-amber-50 dark:bg-amber-950/20 dark:hover:bg-amber-950/35'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                      <div className="min-w-0 flex items-baseline gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                          Sem árbitro atribuído
+                        </span>
+                        <span className="font-mono text-[11px] text-amber-700 dark:text-amber-400">
+                          Mesas {u.rangesLabel}
+                        </span>
+                        {isSelected && (
+                          <span className="text-[11px] font-semibold text-amber-900 dark:text-amber-100">
+                            · Filtrado
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-amber-800 dark:text-amber-300 shrink-0">
+                        {u.pending} pend. · {u.waiting} aguard. · {u.approved}/{u.total} aprov.
+                      </div>
+                    </div>
+                    <div className="h-1.5 w-full bg-amber-200/60 dark:bg-amber-950 rounded-full overflow-hidden flex">
+                      {approvedPct > 0 && (
+                        <div className="h-full bg-emerald-600 dark:bg-emerald-500" style={{ width: `${approvedPct}%` }} />
+                      )}
+                      {waitingPct > 0 && (
+                        <div className="h-full bg-amber-500" style={{ width: `${waitingPct}%` }} />
+                      )}
+                      {rejectedPct > 0 && (
+                        <div className="h-full bg-red-600" style={{ width: `${rejectedPct}%` }} />
+                      )}
+                    </div>
+                  </button>
+                );
+              })()}
+
+              {arbiterLoadSummary.arbiters.length === 0 ? (
+                <p className="py-3 text-xs text-slate-500 dark:text-slate-400">
+                  Nenhum árbitro atribuído às mesas desta rodada ainda.
+                </p>
+              ) : (
+                arbiterLoadSummary.arbiters.map((item) => {
+                  const isSelected = arbiterFilter === item.key;
+                  const approvedPct = (item.approved / item.total) * 100;
+                  const waitingPct = (item.waiting / item.total) * 100;
+                  const rejectedPct = (item.rejected / item.total) * 100;
+                  const sentOrApproved = item.waiting + item.approved;
+
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() =>
+                        setArbiterFilter((curr) => (curr === item.key ? 'ALL' : item.key))
+                      }
+                      className={`w-full min-h-[44px] py-2.5 px-2.5 text-left transition-colors cursor-pointer space-y-1.5 ${
+                        isSelected
+                          ? 'bg-slate-100 dark:bg-slate-800/90'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                        <div className="min-w-0 flex items-baseline gap-2 flex-wrap">
+                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {item.name}
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            Mesas {item.rangesLabel}
+                          </span>
+                          {isSelected && (
+                            <span className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                              · Filtrado
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums shrink-0">
+                          {item.pending === 0 && item.rejected === 0 && item.waiting === 0 ? (
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                              Concluído ({item.approved}/{item.total})
+                            </span>
+                          ) : item.pending === 0 && item.rejected === 0 ? (
+                            <span className="text-amber-700 dark:text-amber-400">
+                              Tudo enviado · {item.waiting} aguard. · {item.approved}/{item.total} aprov.
+                            </span>
+                          ) : (
+                            <span className="text-slate-600 dark:text-slate-300">
+                              <strong className="text-slate-900 dark:text-slate-100">
+                                {item.pending} pend.
+                              </strong>
+                              {item.rejected > 0 && (
+                                <span className="text-red-600 dark:text-red-400">
+                                  {' '}
+                                  · {item.rejected} rej.
+                                </span>
+                              )}
+                              {' · '}
+                              {sentOrApproved}/{item.total} env.
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                        {approvedPct > 0 && (
+                          <div
+                            className="h-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-300"
+                            style={{ width: `${approvedPct}%` }}
+                          />
+                        )}
+                        {waitingPct > 0 && (
+                          <div
+                            className="h-full bg-amber-500 transition-all duration-300"
+                            style={{ width: `${waitingPct}%` }}
+                          />
+                        )}
+                        {rejectedPct > 0 && (
+                          <div
+                            className="h-full bg-red-600 transition-all duration-300"
+                            style={{ width: `${rejectedPct}%` }}
+                          />
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Live New Arrivals Alert Banner */}

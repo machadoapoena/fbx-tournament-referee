@@ -304,9 +304,104 @@ export function AppShell({ activeTab, onSelectTab, navBadges, children }: AppShe
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-8 max-w-6xl w-full mx-auto">
+        <main className="flex-1 p-4 pb-24 sm:p-8 sm:pb-24 lg:pb-8 max-w-6xl w-full mx-auto">
           {children}
         </main>
+
+        {/* Mobile / Tablet Fixed Bottom Navigation Bar */}
+        <nav
+          aria-label="Navegação rápida no celular"
+          className="lg:hidden fixed inset-x-0 bottom-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-[env(safe-area-inset-bottom)]"
+        >
+          {(() => {
+            const canManage = isAdmin || isChief;
+            const primaryItems: Array<{
+              id: ActiveTab;
+              label: string;
+              icon: React.ComponentType<{ className?: string }>;
+            }> = canManage
+              ? [
+                  { id: 'chief-panel', label: 'Conferência', icon: CheckSquare },
+                  { id: 'my-boards', label: 'Lançar', icon: ClipboardCheck },
+                  { id: 'round-sync', label: 'Mesas', icon: LayoutGrid },
+                ]
+              : [
+                  { id: 'my-boards', label: 'Minhas Mesas', icon: ClipboardCheck },
+                  { id: 'tournaments', label: 'Torneios', icon: Trophy },
+                ];
+            const isDrawerTabActive = !primaryItems.some((item) => item.id === activeTab);
+
+            return (
+              <div
+                className={`grid ${
+                  canManage ? 'grid-cols-4' : 'grid-cols-3'
+                } max-w-lg mx-auto px-1`}
+              >
+                {primaryItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  const badge = navBadges?.[item.id];
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleNavClick(item.id)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`relative min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] transition-colors cursor-pointer ${
+                        active
+                          ? 'text-[#0F1E36] dark:text-white font-semibold'
+                          : 'text-slate-500 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-0 inset-x-4 h-0.5 rounded-full bg-[#0F1E36] dark:bg-white"
+                        />
+                      )}
+                      <span className="relative inline-flex items-center justify-center">
+                        <Icon className="w-5 h-5" />
+                        {badge && badge.count > 0 && (
+                          <span
+                            title={badge.title}
+                            className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full font-mono text-[10px] font-bold tabular-nums inline-flex items-center justify-center leading-none ${
+                              badge.tone === 'red'
+                                ? 'bg-red-600 text-white'
+                                : 'bg-amber-500 text-slate-950'
+                            }`}
+                          >
+                            {badge.count > 99 ? '99+' : badge.count}
+                          </span>
+                        )}
+                      </span>
+                      <span className="truncate max-w-full">{item.label}</span>
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(true)}
+                  aria-label={canManage ? 'Abrir mais opções' : 'Abrir conta e menu'}
+                  className={`relative min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] transition-colors cursor-pointer ${
+                    isDrawerTabActive || mobileMenuOpen
+                      ? 'text-[#0F1E36] dark:text-white font-semibold'
+                      : 'text-slate-500 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {isDrawerTabActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0 inset-x-4 h-0.5 rounded-full bg-[#0F1E36] dark:bg-white"
+                    />
+                  )}
+                  <Menu className="w-5 h-5" />
+                  <span className="truncate max-w-full">{canManage ? 'Menu' : 'Conta'}</span>
+                </button>
+              </div>
+            );
+          })()}
+        </nav>
       </div>
     </div>
   );

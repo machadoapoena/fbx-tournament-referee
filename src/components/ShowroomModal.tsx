@@ -27,6 +27,7 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  Star,
   Sun,
   Trophy,
   X,
@@ -88,6 +89,8 @@ export function ShowroomModal({
   const [tvQrDataUrl, setTvQrDataUrl] = useState('');
   const [boardSearch, setBoardSearch] = useState('');
   const [boardStatusFilter, setBoardStatusFilter] = useState<'ALL' | 'IN_PROGRESS' | 'APPROVED'>('ALL');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [favoriteNames, setFavoriteNames] = useState<string[]>([]);
   const [boardLayout, setBoardLayout] = useState<'GRID' | 'LIST'>('GRID');
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nativeFullscreenRef = useRef(false);
@@ -342,6 +345,103 @@ export function ShowroomModal({
     : externalTournamentName || 'Torneio';
   const activeRoundNumber = allowSelection ? selectedRound : externalRoundNumber;
 
+  // Load/save spectator favorite players locally per tournament (0 Firestore reads/writes)
+  useEffect(() => {
+    if (!activeTournamentId) {
+      setFavoriteNames([]);
+      setFavoritesOnly(false);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`chess-arbiter:showroom-favorites:${activeTournamentId}`);
+      if (!raw) {
+        setFavoriteNames([]);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        setFavoriteNames(
+          parsed
+            .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+            .slice(0, 50),
+        );
+      } else {
+        setFavoriteNames([]);
+      }
+    } catch {
+      setFavoriteNames([]);
+    }
+  }, [activeTournamentId]);
+
+  useEffect(() => {
+    if (favoriteNames.length === 0 && favoritesOnly) {
+      setFavoritesOnly(false);
+    }
+  }, [favoriteNames.length, favoritesOnly]);
+
+  const favoriteKeySet = useMemo(
+    () => new Set(favoriteNames.map((n) => normalizeSearchText(n)).filter(Boolean)),
+    [favoriteNames],
+  );
+
+  const isPlayerFavorite = useCallback(
+    (name?: string) => {
+      if (!name) return false;
+      const key = normalizeSearchText(name);
+      return Boolean(key && favoriteKeySet.has(key));
+    },
+    [favoriteKeySet],
+  );
+
+  const isMatchFavorited = useCallback(
+    (match: MatchRecord) =>
+      !isNonPlayableMatch(match) &&
+      (isPlayerFavorite(match.whitePlayerName) || isPlayerFavorite(match.blackPlayerName)),
+    [isPlayerFavorite],
+  );
+
+  const toggleFavoritePlayer = useCallback(
+    (rawName?: string) => {
+      if (!activeTournamentId || !rawName) return;
+      const trimmed = rawName.trim();
+      const key = normalizeSearchText(trimmed);
+      if (!key || key === 'bye' || key === 'nao emparceirado' || key === 'não emparceirado') {
+        return;
+      }
+      setFavoriteNames((prev) => {
+        const exists = prev.some((item) => normalizeSearchText(item) === key);
+        const next = exists
+          ? prev.filter((item) => normalizeSearchText(item) !== key)
+          : [...prev, trimmed].slice(0, 50);
+        try {
+          if (next.length === 0) {
+            localStorage.removeItem(`chess-arbiter:showroom-favorites:${activeTournamentId}`);
+          } else {
+            localStorage.setItem(
+              `chess-arbiter:showroom-favorites:${activeTournamentId}`,
+              JSON.stringify(next),
+            );
+          }
+        } catch {
+          // Ignore localStorage quota/privacy errors
+        }
+        return next;
+      });
+    },
+    [activeTournamentId],
+  );
+
+  const clearAllFavorites = useCallback(() => {
+    setFavoriteNames([]);
+    setFavoritesOnly(false);
+    if (!activeTournamentId) return;
+    try {
+      localStorage.removeItem(`chess-arbiter:showroom-favorites:${activeTournamentId}`);
+    } catch {
+      // Ignore localStorage errors
+    }
+  }, [activeTournamentId]);
+
   const fetchOfficialStandings = useCallback(
     async (forceRefresh = false) => {
       if (!activeChessResultsUrl) {
@@ -488,8 +588,12 @@ export function ShowroomModal({
   const boardCounts = useMemo(() => {
     let inProgress = 0;
     let approved = 0;
+    let favorites = 0;
     for (const m of activeMatches) {
       if (isNonPlayableMatch(m)) continue;
+      if (isMatchFavorited(m)) {
+        favorites += 1;
+      }
       if (m.status === 'APROVADO') {
         approved += 1;
       } else {
@@ -500,8 +604,9 @@ export function ShowroomModal({
       all: activeMatches.length,
       inProgress,
       approved,
+      favorites,
     };
-  }, [activeMatches]);
+  }, [activeMatches, isMatchFavorited]);
 
   const filteredBoardMatches = useMemo(() => {
     const rawTerm = normalizeSearchText(boardSearch);
@@ -509,8 +614,11 @@ export function ShowroomModal({
     const isNumericQuery = /^\d+$/.test(boardQuery);
     const numericBoardQuery = isNumericQuery ? String(Number(boardQuery)) : '';
 
-    return activeMatches.filter((m) => {
+    const list = activeMatches.filter((m) => {
       const nonPlayable = isNonPlayableMatch(m);
+      if (!isTvMode && favoritesOnly && !isMatchFavorited(m)) {
+        return false;
+      }
       if (boardStatusFilter === 'IN_PROGRESS' && (nonPlayable || m.status === 'APROVADO')) {
         return false;
       }
@@ -532,7 +640,26 @@ export function ShowroomModal({
       const black = normalizeSearchText(m.blackPlayerName || '');
       return white.includes(rawTerm) || black.includes(rawTerm);
     });
-  }, [activeMatches, boardStatusFilter, boardSearch]);
+
+    if (!isTvMode && favoriteKeySet.size > 0) {
+      return [...list].sort((a, b) => {
+        const aFav = isMatchFavorited(a) ? 0 : 1;
+        const bFav = isMatchFavorited(b) ? 0 : 1;
+        if (aFav !== bFav) return aFav - bFav;
+        return a.boardNumber - b.boardNumber;
+      });
+    }
+
+    return list;
+  }, [
+    activeMatches,
+    boardStatusFilter,
+    boardSearch,
+    isTvMode,
+    favoritesOnly,
+    favoriteKeySet.size,
+    isMatchFavorited,
+  ]);
 
   useEffect(() => {
     setCarouselIndex(0);
@@ -553,12 +680,30 @@ export function ShowroomModal({
     return () => window.clearTimeout(timer);
   }, [open, isPaused, viewTab, showroomSlides.length, carouselIndex, carouselResetTick]);
 
+  const standingsFavoritesCount = useMemo(() => {
+    if (isTvMode || favoriteKeySet.size === 0) return 0;
+    return (officialStandings?.standings || []).filter((r) => isPlayerFavorite(r.name)).length;
+  }, [officialStandings, isTvMode, favoriteKeySet.size, isPlayerFavorite]);
+
   const filteredOfficialRows = useMemo(() => {
     const rows = officialStandings?.standings || [];
-    const term = standingsSearch.trim().toLowerCase();
-    if (!term || isTvMode) return rows;
-    return rows.filter((r) => r.name.toLowerCase().includes(term));
-  }, [officialStandings, standingsSearch, isTvMode]);
+    if (isTvMode) return rows;
+    const term = normalizeSearchText(standingsSearch);
+    const filtered = rows.filter((r) => {
+      if (favoritesOnly && !isPlayerFavorite(r.name)) return false;
+      if (!term) return true;
+      return normalizeSearchText(r.name).includes(term);
+    });
+    if (favoriteKeySet.size > 0) {
+      return [...filtered].sort((a, b) => {
+        const aFav = isPlayerFavorite(a.name) ? 0 : 1;
+        const bFav = isPlayerFavorite(b.name) ? 0 : 1;
+        if (aFav !== bFav) return aFav - bFav;
+        return a.rank - b.rank;
+      });
+    }
+    return filtered;
+  }, [officialStandings, standingsSearch, isTvMode, favoritesOnly, favoriteKeySet.size, isPlayerFavorite]);
 
   const activeStandingsTotal = filteredOfficialRows.length;
   const tvPageSize = 10;
@@ -1006,20 +1151,44 @@ export function ShowroomModal({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   {!isTvMode ? (
-                    activeChessResultsUrl && (
-                      <div className="relative w-full sm:w-64">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="text"
-                          value={standingsSearch}
-                          onChange={(e) => setStandingsSearch(e.target.value)}
-                          placeholder="Filtrar jogador..."
-                          className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
-                        />
-                      </div>
-                    )
+                    <>
+                      {favoriteNames.length > 0 && (
+                        <button
+                          type="button"
+                          aria-pressed={favoritesOnly}
+                          onClick={() => setFavoritesOnly((prev) => !prev)}
+                          title="Mostrar apenas jogadores favoritados"
+                          className={`min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                            favoritesOnly
+                              ? 'bg-amber-500 text-slate-950 border-amber-500 font-semibold'
+                              : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Star
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              favoritesOnly
+                                ? 'fill-slate-950 text-slate-950'
+                                : 'fill-amber-400 text-amber-500'
+                            }`}
+                          />
+                          <span>Favoritos ({standingsFavoritesCount || favoriteNames.length})</span>
+                        </button>
+                      )}
+                      {activeChessResultsUrl && (
+                        <div className="relative w-full sm:w-64">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={standingsSearch}
+                            onChange={(e) => setStandingsSearch(e.target.value)}
+                            placeholder="Filtrar jogador..."
+                            className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      )}
+                    </>
                   ) : (
                     totalStandingsPages > 1 && (
                       <div className="flex items-center gap-2">
@@ -1170,13 +1339,17 @@ export function ShowroomModal({
                                     ? 'bg-slate-800 text-slate-300 border-slate-700'
                                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700';
 
+                          const isFavRow = !isTvMode && isPlayerFavorite(row.name);
+
                           return (
                             <tr
                               key={`${row.rank}-${row.name}`}
                               className={
                                 isTvMode
                                   ? 'hover:bg-slate-800/40'
-                                  : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+                                  : isFavRow
+                                    ? 'bg-amber-50/60 dark:bg-amber-950/20 hover:bg-amber-100/60 dark:hover:bg-amber-950/35'
+                                    : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
                               }
                             >
                               <td className="py-3 px-4 text-center">
@@ -1188,6 +1361,32 @@ export function ShowroomModal({
                               </td>
                               <td className="py-3 px-4">
                                 <div className="flex items-center gap-2 flex-wrap">
+                                  {!isTvMode && (
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleFavoritePlayer(row.name)}
+                                      aria-pressed={isFavRow}
+                                      aria-label={
+                                        isFavRow
+                                          ? `Remover ${row.name} dos favoritos`
+                                          : `Favoritar ${row.name}`
+                                      }
+                                      title={
+                                        isFavRow
+                                          ? 'Remover dos favoritos'
+                                          : 'Acompanhar jogador (salvo neste aparelho)'
+                                      }
+                                      className="p-1 -ml-1 rounded-md hover:bg-amber-500/10 cursor-pointer shrink-0 transition-colors"
+                                    >
+                                      <Star
+                                        className={`w-4 h-4 ${
+                                          isFavRow
+                                            ? 'fill-amber-400 text-amber-500'
+                                            : 'text-slate-300 dark:text-slate-600 hover:text-amber-500'
+                                        }`}
+                                      />
+                                    </button>
+                                  )}
                                   {row.title && (
                                     <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30">
                                       {row.title}
@@ -1341,7 +1540,7 @@ export function ShowroomModal({
                             className={isTvMode ? 'w-10 h-10 shrink-0' : 'w-8 h-8 shrink-0'}
                           />
                           <div className="min-w-0 flex flex-col items-start gap-1.5">
-                            <div className="flex flex-wrap items-baseline gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               {currentSlide.whiteTitle && (
                                 <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold">
                                   {currentSlide.whiteTitle}
@@ -1354,6 +1553,32 @@ export function ShowroomModal({
                               >
                                 {currentSlide.whitePlayerName}
                               </span>
+                              {!isTvMode && !isNonPlayableMatch(currentSlide) && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleFavoritePlayer(currentSlide.whitePlayerName)}
+                                  aria-pressed={isPlayerFavorite(currentSlide.whitePlayerName)}
+                                  aria-label={
+                                    isPlayerFavorite(currentSlide.whitePlayerName)
+                                      ? `Remover ${currentSlide.whitePlayerName} dos favoritos`
+                                      : `Favoritar ${currentSlide.whitePlayerName}`
+                                  }
+                                  title={
+                                    isPlayerFavorite(currentSlide.whitePlayerName)
+                                      ? 'Remover dos favoritos'
+                                      : 'Acompanhar jogador (salvo neste aparelho)'
+                                  }
+                                  className="p-1 rounded-md hover:bg-slate-800 cursor-pointer shrink-0 transition-colors"
+                                >
+                                  <Star
+                                    className={`w-4 h-4 ${
+                                      isPlayerFavorite(currentSlide.whitePlayerName)
+                                        ? 'fill-amber-400 text-amber-400'
+                                        : 'text-slate-500 hover:text-amber-400'
+                                    }`}
+                                  />
+                                </button>
+                              )}
                             </div>
                             <div className="flex items-center gap-2 flex-wrap">
                               {currentSlide.whiteRating ? (
@@ -1399,7 +1624,33 @@ export function ShowroomModal({
                             className={isTvMode ? 'w-10 h-10 shrink-0' : 'w-8 h-8 shrink-0'}
                           />
                           <div className="min-w-0 flex flex-col items-start md:items-end md:text-right gap-1.5">
-                            <div className="flex flex-wrap items-baseline md:justify-end gap-2">
+                            <div className="flex flex-wrap items-center md:justify-end gap-2">
+                              {!isTvMode && !isNonPlayableMatch(currentSlide) && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleFavoritePlayer(currentSlide.blackPlayerName)}
+                                  aria-pressed={isPlayerFavorite(currentSlide.blackPlayerName)}
+                                  aria-label={
+                                    isPlayerFavorite(currentSlide.blackPlayerName)
+                                      ? `Remover ${currentSlide.blackPlayerName} dos favoritos`
+                                      : `Favoritar ${currentSlide.blackPlayerName}`
+                                  }
+                                  title={
+                                    isPlayerFavorite(currentSlide.blackPlayerName)
+                                      ? 'Remover dos favoritos'
+                                      : 'Acompanhar jogador (salvo neste aparelho)'
+                                  }
+                                  className="p-1 rounded-md hover:bg-slate-800 cursor-pointer shrink-0 transition-colors order-last md:order-first"
+                                >
+                                  <Star
+                                    className={`w-4 h-4 ${
+                                      isPlayerFavorite(currentSlide.blackPlayerName)
+                                        ? 'fill-amber-400 text-amber-400'
+                                        : 'text-slate-500 hover:text-amber-400'
+                                    }`}
+                                  />
+                                </button>
+                              )}
                               {currentSlide.blackTitle && (
                                 <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold">
                                   {currentSlide.blackTitle}
@@ -1547,7 +1798,41 @@ export function ShowroomModal({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between lg:justify-end gap-2">
+                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2">
+                    {!isTvMode && favoriteNames.length > 0 && (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-pressed={favoritesOnly}
+                          onClick={() => setFavoritesOnly((prev) => !prev)}
+                          title="Mostrar apenas mesas dos jogadores favoritados"
+                          className={`min-h-[38px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border whitespace-nowrap transition-colors cursor-pointer ${
+                            favoritesOnly
+                              ? 'bg-amber-500 text-slate-950 border-amber-500 font-semibold'
+                              : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Star
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              favoritesOnly
+                                ? 'fill-slate-950 text-slate-950'
+                                : 'fill-amber-400 text-amber-500'
+                            }`}
+                          />
+                          <span>Favoritos ({boardCounts.favorites})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={clearAllFavorites}
+                          aria-label="Limpar todos os favoritos"
+                          title="Limpar favoritos salvos"
+                          className="min-h-[38px] px-2 py-1.5 rounded-lg text-[11px] text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          Limpar
+                        </button>
+                      </div>
+                    )}
+
                     <div
                       role="group"
                       aria-label="Filtrar mesas por andamento"
@@ -1769,6 +2054,7 @@ export function ShowroomModal({
                       onClick={() => {
                         setBoardSearch('');
                         setBoardStatusFilter('ALL');
+                        setFavoritesOnly(false);
                       }}
                       className={`min-h-[38px] inline-flex items-center justify-center px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                         isTvMode
@@ -1840,17 +2126,31 @@ export function ShowroomModal({
                         );
                       }
 
+                      const isWhiteFav = !isTvMode && !nonPlayable && isPlayerFavorite(m.whitePlayerName);
+                      const isBlackFav = !isTvMode && !nonPlayable && isPlayerFavorite(m.blackPlayerName);
+                      const isFavMatch = isWhiteFav || isBlackFav;
+
                       return (
-                        <button
+                        <div
                           key={m.id}
-                          type="button"
+                          role={slideIdx !== undefined ? 'button' : undefined}
+                          tabIndex={slideIdx !== undefined ? 0 : undefined}
                           onClick={() => {
                             if (slideIdx !== undefined) {
                               setCarouselIndex(slideIdx);
                               setCarouselResetTick((t) => t + 1);
                             }
                           }}
-                          className={`w-full text-left rounded-xl border p-3 sm:p-3.5 space-y-2 transition-colors cursor-pointer ${
+                          onKeyDown={(e) => {
+                            if (slideIdx !== undefined && (e.key === 'Enter' || e.key === ' ')) {
+                              e.preventDefault();
+                              setCarouselIndex(slideIdx);
+                              setCarouselResetTick((t) => t + 1);
+                            }
+                          }}
+                          className={`w-full text-left rounded-xl border p-3 sm:p-3.5 space-y-2 transition-colors ${
+                            slideIdx !== undefined ? 'cursor-pointer' : ''
+                          } ${
                             nonPlayable
                               ? isTvMode
                                 ? 'border-dashed border-slate-800 bg-slate-950/70 opacity-75'
@@ -1859,9 +2159,11 @@ export function ShowroomModal({
                                 ? isTvMode
                                   ? 'border-white ring-1 ring-white bg-slate-900'
                                   : 'border-[#0F1E36] dark:border-white ring-1 ring-[#0F1E36] dark:ring-white bg-slate-50 dark:bg-slate-800/60'
-                                : isTvMode
-                                  ? 'border-slate-800 bg-slate-900/80 hover:bg-slate-800/70'
-                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                                : isFavMatch
+                                  ? 'border-amber-400 dark:border-amber-500/70 bg-amber-50/45 dark:bg-amber-950/20 hover:bg-amber-50 dark:hover:bg-amber-950/30'
+                                  : isTvMode
+                                    ? 'border-slate-800 bg-slate-900/80 hover:bg-slate-800/70'
+                                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/40'
                           }`}
                         >
                           <div
@@ -1933,7 +2235,38 @@ export function ShowroomModal({
                                   {m.whitePlayerName}
                                 </p>
                               </div>
-                              {outcomes.white && <PlayerOutcomeTag outcome={outcomes.white} compact />}
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {outcomes.white && <PlayerOutcomeTag outcome={outcomes.white} compact />}
+                                {!isTvMode && !nonPlayable && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleFavoritePlayer(m.whitePlayerName);
+                                    }}
+                                    aria-pressed={isWhiteFav}
+                                    aria-label={
+                                      isWhiteFav
+                                        ? `Remover ${m.whitePlayerName} dos favoritos`
+                                        : `Favoritar ${m.whitePlayerName}`
+                                    }
+                                    title={
+                                      isWhiteFav
+                                        ? 'Remover dos favoritos'
+                                        : 'Acompanhar jogador (salvo neste aparelho)'
+                                    }
+                                    className="p-1.5 -mr-1 rounded-md hover:bg-amber-500/15 cursor-pointer transition-colors"
+                                  >
+                                    <Star
+                                      className={`w-3.5 h-3.5 ${
+                                        isWhiteFav
+                                          ? 'fill-amber-400 text-amber-500'
+                                          : 'text-slate-300 dark:text-slate-600 hover:text-amber-500'
+                                      }`}
+                                    />
+                                  </button>
+                                )}
+                              </div>
                             </div>
 
                             <div className="flex items-center justify-between gap-2 min-w-0">
@@ -1956,10 +2289,41 @@ export function ShowroomModal({
                                   {m.blackPlayerName}
                                 </p>
                               </div>
-                              {outcomes.black && <PlayerOutcomeTag outcome={outcomes.black} compact />}
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {outcomes.black && <PlayerOutcomeTag outcome={outcomes.black} compact />}
+                                {!isTvMode && !nonPlayable && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleFavoritePlayer(m.blackPlayerName);
+                                    }}
+                                    aria-pressed={isBlackFav}
+                                    aria-label={
+                                      isBlackFav
+                                        ? `Remover ${m.blackPlayerName} dos favoritos`
+                                        : `Favoritar ${m.blackPlayerName}`
+                                    }
+                                    title={
+                                      isBlackFav
+                                        ? 'Remover dos favoritos'
+                                        : 'Acompanhar jogador (salvo neste aparelho)'
+                                    }
+                                    className="p-1.5 -mr-1 rounded-md hover:bg-amber-500/15 cursor-pointer transition-colors"
+                                  >
+                                    <Star
+                                      className={`w-3.5 h-3.5 ${
+                                        isBlackFav
+                                          ? 'fill-amber-400 text-amber-500'
+                                          : 'text-slate-300 dark:text-slate-600 hover:text-amber-500'
+                                      }`}
+                                    />
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -1972,6 +2336,7 @@ export function ShowroomModal({
                     {filteredBoardMatches.map((m) => {
                       const nonPlayable = isNonPlayableMatch(m);
                       const isFeatured = currentSlide?.id === m.id;
+                      const isFavTile = !isTvMode && isMatchFavorited(m);
                       let tileStyle = isTvMode
                         ? 'border-slate-700 bg-slate-900/90 text-slate-100'
                         : 'border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100';
@@ -2035,11 +2400,16 @@ export function ShowroomModal({
                               ? isTvMode
                                 ? 'ring-2 ring-offset-2 ring-white ring-offset-slate-950 scale-[1.03]'
                                 : 'ring-2 ring-offset-2 ring-[#0F1E36] dark:ring-white dark:ring-offset-slate-900 scale-[1.03]'
-                              : 'hover:-translate-y-0.5'
+                              : isFavTile
+                                ? 'ring-2 ring-amber-400 dark:ring-amber-500 hover:-translate-y-0.5'
+                                : 'hover:-translate-y-0.5'
                           }`}
                         >
                           <div className="w-full flex items-center justify-between gap-1">
-                            <span className="text-[10px] font-medium uppercase tracking-wider opacity-70">
+                            <span className="text-[10px] font-medium uppercase tracking-wider opacity-70 inline-flex items-center gap-1">
+                              {isFavTile && (
+                                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500 shrink-0" />
+                              )}
                               Mesa
                             </span>
                             {icon}
