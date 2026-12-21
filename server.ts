@@ -73,8 +73,37 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    const NO_CACHE_FILES = new Set([
+      '/index.html',
+      '/sw.js',
+      '/registerSW.js',
+      '/manifest.webmanifest',
+    ]);
+
+    app.use(
+      express.static(distPath, {
+        setHeaders(res, filePath) {
+          const relPath = `/${path.relative(distPath, filePath).replace(/\\/g, '/')}`;
+          if (NO_CACHE_FILES.has(relPath) || /^\/workbox-[^/]+\.js$/.test(relPath)) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (relPath.startsWith('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      }),
+    );
+
+    // Never return index.html (text/html) for missing JS/CSS/asset files (prevents blank screen MIME errors after PWA/deploy updates)
+    app.get(/^\/assets\/|\/[^/]+\.(?:js|mjs|css|map|png|svg|ico|woff2?|json|webmanifest)$/i, (_req, res) => {
+      res.status(404).type('text/plain').send('Not found');
+    });
+
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

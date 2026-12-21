@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -16,10 +16,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { lazyWithRetry } from '../lib/pwaRecovery';
 import { clearShowroomUrlParam, getInitialShowroomTournamentId } from '../lib/showroomUrl';
 import { PWAInstallButton } from './PWAInstallButton';
 
-const ShowroomModal = lazy(() =>
+const ShowroomModal = lazyWithRetry(() =>
   import('./ShowroomModal').then((m) => ({ default: m.ShowroomModal })),
 );
 

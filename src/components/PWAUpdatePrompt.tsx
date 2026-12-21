@@ -52,10 +52,42 @@ export function PWAUpdatePrompt() {
   if (!needRefresh) return null;
 
   const handleApplyUpdate = async () => {
+    if (updating) return;
     setUpdating(true);
+    let reloaded = false;
+    const triggerReload = () => {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    };
+
+    const onControllerChange = () => {
+      triggerReload();
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('controllerchange', onControllerChange, {
+        once: true,
+      });
+    }
+
+    const fallbackTimer = window.setTimeout(() => {
+      if (registration?.waiting) {
+        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+      window.setTimeout(triggerReload, 600);
+    }, 1800);
+
     try {
       await updateServiceWorker(true);
-    } finally {
+      if (registration?.waiting) {
+        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+    } catch {
+      window.clearTimeout(fallbackTimer);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      }
       setUpdating(false);
     }
   };

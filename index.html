@@ -22,6 +22,130 @@
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100">
     <div id="root"></div>
+    <script>
+      (function () {
+        var GUARD_KEY = 'chess-arbiter:boot-recover-ts';
+        var COOLDOWN_MS = 25000;
+        var recovering = false;
+
+        function canAutoRecover() {
+          try {
+            var raw = window.sessionStorage.getItem(GUARD_KEY);
+            if (!raw) return true;
+            var ts = Number(raw);
+            return !isFinite(ts) || Date.now() - ts > COOLDOWN_MS;
+          } catch (e) {
+            return true;
+          }
+        }
+
+        function markRecovery() {
+          try {
+            window.sessionStorage.setItem(GUARD_KEY, String(Date.now()));
+          } catch (e) {}
+        }
+
+        function clearAndReload(force) {
+          if (recovering) return;
+          if (!force && typeof navigator !== 'undefined' && navigator.onLine === false) {
+            showBootFallback();
+            return;
+          }
+          if (!force && !canAutoRecover()) {
+            showBootFallback();
+            return;
+          }
+          recovering = true;
+          markRecovery();
+          var ops = [];
+          try {
+            if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+              ops.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister().catch(function () {}); }));
+                })
+              );
+            }
+          } catch (e) {}
+          try {
+            if ('caches' in window && window.caches.keys) {
+              ops.push(
+                window.caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return window.caches.delete(k).catch(function () {}); }));
+                })
+              );
+            }
+          } catch (e) {}
+          Promise.all(ops).finally(function () {
+            window.location.reload();
+          });
+        }
+
+        function showBootFallback() {
+          if (window.__CHESS_ARBITER_BOOTED__) return;
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount > 0) return;
+
+          var wrap = document.createElement('div');
+          wrap.className = 'min-h-screen flex items-center justify-center p-6 bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100';
+
+          var card = document.createElement('div');
+          card.className = 'max-w-sm w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 shadow-sm';
+
+          var title = document.createElement('h2');
+          title.className = 'text-base font-semibold';
+          title.textContent = 'Não foi possível carregar a versão atual';
+
+          var desc = document.createElement('p');
+          desc.className = 'text-sm text-slate-600 dark:text-slate-300 leading-relaxed';
+          desc.textContent = 'Após uma atualização do aplicativo, arquivos antigos em cache podem impedir a abertura. Toque abaixo para limpar o cache e recarregar.';
+
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'w-full min-h-[42px] px-4 py-2 rounded-lg text-sm font-semibold text-white bg-[#0F1E36] hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 cursor-pointer';
+          btn.textContent = 'Limpar cache e recarregar';
+          btn.addEventListener('click', function () {
+            btn.disabled = true;
+            btn.textContent = 'Atualizando...';
+            clearAndReload(true);
+          });
+
+          card.appendChild(title);
+          card.appendChild(desc);
+          card.appendChild(btn);
+          wrap.appendChild(card);
+          root.appendChild(wrap);
+        }
+
+        window.addEventListener(
+          'error',
+          function (event) {
+            if (window.__CHESS_ARBITER_BOOTED__) return;
+            var target = event && event.target;
+            var isAssetTag =
+              target &&
+              (target.tagName === 'SCRIPT' || target.tagName === 'LINK') &&
+              ((target.src && target.src.indexOf('/assets/') !== -1) ||
+                (target.href && target.href.indexOf('/assets/') !== -1));
+            var msg = event && event.message ? String(event.message).toLowerCase() : '';
+            var isModuleError =
+              msg.indexOf('mime type') !== -1 ||
+              msg.indexOf('dynamically imported module') !== -1 ||
+              msg.indexOf('loading chunk') !== -1;
+            if (isAssetTag || isModuleError) {
+              clearAndReload(false);
+            }
+          },
+          true
+        );
+
+        window.__CHESS_ARBITER_BOOT_TIMER__ = window.setTimeout(function () {
+          if (!window.__CHESS_ARBITER_BOOTED__) {
+            clearAndReload(false);
+          }
+        }, 6500);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

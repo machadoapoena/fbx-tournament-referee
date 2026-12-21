@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { collection, limit, onSnapshot, or, query, where } from 'firebase/firestore';
 import { AppShell, type ActiveTab, type NavBadge } from './components/AppShell';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -15,35 +15,36 @@ import { TournamentDataProvider, useTournamentData } from './context/TournamentD
 import { isMatchAssignedToUid } from './lib/arbiterAssignments';
 import { db } from './lib/firebase';
 import { isNonPlayableMatch } from './lib/matchOutcomes';
+import { lazyWithRetry } from './lib/pwaRecovery';
 import { clearShowroomUrlParam, getInitialShowroomTournamentId } from './lib/showroomUrl';
 import type { MatchRecord } from './types/chessArbiter';
 
-const ArbiterBoardsView = lazy(() =>
+const ArbiterBoardsView = lazyWithRetry(() =>
   import('./components/ArbiterBoardsView').then((m) => ({ default: m.ArbiterBoardsView })),
 );
-const ArbitersView = lazy(() =>
+const ArbitersView = lazyWithRetry(() =>
   import('./components/ArbitersView').then((m) => ({ default: m.ArbitersView })),
 );
-const ChiefArbiterPanelView = lazy(() =>
+const ChiefArbiterPanelView = lazyWithRetry(() =>
   import('./components/ChiefArbiterPanelView').then((m) => ({
     default: m.ChiefArbiterPanelView,
   })),
 );
-const LoginView = lazy(() =>
+const LoginView = lazyWithRetry(() =>
   import('./components/LoginView').then((m) => ({ default: m.LoginView })),
 );
-const ResultHistoryView = lazy(() =>
+const ResultHistoryView = lazyWithRetry(() =>
   import('./components/ResultHistoryView').then((m) => ({ default: m.ResultHistoryView })),
 );
-const RoundSyncAndBoardsView = lazy(() =>
+const RoundSyncAndBoardsView = lazyWithRetry(() =>
   import('./components/RoundSyncAndBoardsView').then((m) => ({
     default: m.RoundSyncAndBoardsView,
   })),
 );
-const ShowroomModal = lazy(() =>
+const ShowroomModal = lazyWithRetry(() =>
   import('./components/ShowroomModal').then((m) => ({ default: m.ShowroomModal })),
 );
-const TournamentsView = lazy(() =>
+const TournamentsView = lazyWithRetry(() =>
   import('./components/TournamentsView').then((m) => ({ default: m.TournamentsView })),
 );
 
