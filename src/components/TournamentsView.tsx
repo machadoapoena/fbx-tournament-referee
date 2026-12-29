@@ -33,6 +33,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTournamentData } from '../context/TournamentDataContext';
 import { parsePlayersFromExcel } from '../lib/excelParser';
+import { matchesFederationSearch } from '../lib/federation';
 import { db } from '../lib/firebase';
 import { formatReadableError, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 import {
@@ -44,6 +45,7 @@ import {
   type TournamentRecord,
   type TournamentStatus,
 } from '../types/chessArbiter';
+import { FederationBadge } from './FederationBadge';
 const ShowroomQrModal = lazy(() =>
   import('./ShowroomQrModal').then((m) => ({ default: m.ShowroomQrModal })),
 );
@@ -150,11 +152,12 @@ export function TournamentsView() {
   const filteredInspectedPlayers = useMemo(() => {
     const q = playerSearch.trim().toLowerCase();
     if (!q) return inspectedPlayers;
+    const normalizedQ = q.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     return inspectedPlayers.filter(
       (p) =>
         (p.name || '').toLowerCase().includes(q) ||
         (p.fideId || '').toLowerCase().includes(q) ||
-        (p.federation || '').toLowerCase().includes(q) ||
+        matchesFederationSearch(p.federation, normalizedQ) ||
         String(p.startNumber ?? '').includes(q),
     );
   }, [inspectedPlayers, playerSearch]);
@@ -853,8 +856,12 @@ export function TournamentsView() {
                           <td className="py-2 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-300">
                             {p.fideId || '—'}
                           </td>
-                          <td className="py-2 px-3 font-mono text-slate-600 dark:text-slate-300">
-                            {p.federation || '—'}
+                          <td className="py-2 px-3">
+                            {p.federation ? (
+                              <FederationBadge code={p.federation} showCode size="sm" />
+                            ) : (
+                              <span className="font-mono text-slate-400">—</span>
+                            )}
                           </td>
                           <td className="py-2 px-3 font-mono tabular-nums text-right text-slate-900 dark:text-slate-100">
                             {p.rating || '—'}
@@ -1145,8 +1152,12 @@ export function TournamentsView() {
                         <td className="py-2.5 px-4 font-mono tabular-nums text-slate-600 dark:text-slate-300">
                           {p.fideId || '—'}
                         </td>
-                        <td className="py-2.5 px-4 font-mono text-slate-600 dark:text-slate-300">
-                          {p.federation || '—'}
+                        <td className="py-2.5 px-4">
+                          {p.federation ? (
+                            <FederationBadge code={p.federation} showCode showName size="sm" />
+                          ) : (
+                            <span className="font-mono text-slate-400">—</span>
+                          )}
                         </td>
                         <td className="py-2.5 px-4 font-mono tabular-nums text-right text-slate-900 dark:text-slate-100">
                           {p.rating || '—'}

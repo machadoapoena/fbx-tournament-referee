@@ -27,6 +27,7 @@ import {
   GitCompareArrows,
   LayoutGrid,
   List,
+  ListChecks,
   MinusCircle,
   MonitorPlay,
   Printer,
@@ -47,6 +48,7 @@ import {
   isNonPlayableMatch,
 } from '../lib/matchOutcomes';
 import { exportMatchSlipsPdf, exportPairingsWallSheetPdf } from '../lib/printPdf';
+import { lazyWithRetry } from '../lib/pwaRecovery';
 import {
   MATCH_STATUS_LABELS,
   PRIMARY_RESULT_OPTIONS,
@@ -57,10 +59,14 @@ import {
   type RoundRecord,
 } from '../types/chessArbiter';
 import { ChessPawnIcon } from './ChessEmblem';
+import { FederationBadge } from './FederationBadge';
 import { PlayerOutcomeTag } from './PlayerOutcomeTag';
 
 const ChessResultsCompareModal = lazy(() =>
   import('./ChessResultsCompareModal').then((m) => ({ default: m.ChessResultsCompareModal })),
+);
+const QueueReviewModal = lazyWithRetry(() =>
+  import('./QueueReviewModal').then((m) => ({ default: m.QueueReviewModal })),
 );
 const ShowroomModal = lazy(() =>
   import('./ShowroomModal').then((m) => ({ default: m.ShowroomModal })),
@@ -191,6 +197,7 @@ export function ChiefArbiterPanelView({
 
   // View Mode & Selection & Modals
   const [viewMode, setViewMode] = useState<'LIST' | 'GRID'>('LIST');
+  const [queueReviewOpen, setQueueReviewOpen] = useState(false);
   const [showroomOpen, setShowroomOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [crCompareOpen, setCrCompareOpen] = useState(false);
@@ -602,6 +609,19 @@ export function ChiefArbiterPanelView({
     );
   };
 
+  const waitingQueue = useMemo(
+    () =>
+      matches
+        .filter(
+          (m) =>
+            !isNonPlayableMatch(m) &&
+            m.status === 'AGUARDANDO_CONFERENCIA' &&
+            Boolean(m.submittedResult),
+        )
+        .sort((a, b) => a.boardNumber - b.boardNumber),
+    [matches],
+  );
+
   const approvableFilteredIds = useMemo(
     () =>
       filteredMatches
@@ -626,8 +646,8 @@ export function ChiefArbiterPanelView({
     }
   };
 
-  const handleApproveSingle = async (match: MatchRecord) => {
-    if (!user || !profile || !selectedTournamentId || !match.submittedResult) return;
+  const handleApproveSingle = async (match: MatchRecord): Promise<boolean> => {
+    if (!user || !profile || !selectedTournamentId || !match.submittedResult) return false;
     setBusyAction(true);
     setFeedback(null);
     try {
@@ -664,11 +684,13 @@ export function ChiefArbiterPanelView({
 
       await batch.commit();
       dismissNewIds([match.id]);
+      return true;
     } catch (err) {
       setFeedback({
         type: 'error',
         text: formatReadableError(err, 'Erro ao aprovar resultado.'),
       });
+      return false;
     } finally {
       setBusyAction(false);
     }
@@ -735,16 +757,18 @@ export function ChiefArbiterPanelView({
     }
   };
 
-  const handleConfirmReject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user || !profile || !selectedTournamentId || !rejectTarget) return;
-    const reason = rejectReason.trim().slice(0, 300) || 'Solicitada conferência na mesa';
+  const rejectMatchWithReason = async (
+    target: MatchRecord,
+    rawReason: string,
+  ): Promise<boolean> => {
+    if (!user || !profile || !selectedTournamentId) return false;
+    const reason = rawReason.trim().slice(0, 300) || 'Solicitada conferência na mesa';
 
     setBusyAction(true);
     setFeedback(null);
     try {
       const batch = writeBatch(db);
-      const matchRef = doc(db, 'tournaments', selectedTournamentId, 'matches', rejectTarget.id);
+      const matchRef = doc(db, 'tournaments', selectedTournamentId, 'matches', target.id);
       const historyRef = doc(
         collection(db, 'tournaments', selectedTournamentId, 'result_history'),
       );
@@ -757,12 +781,12 @@ export function ChiefArbiterPanelView({
 
       batch.set(historyRef, {
         tournamentId: selectedTournamentId,
-        roundNumber: rejectTarget.roundNumber,
-        boardNumber: rejectTarget.boardNumber,
-        matchId: rejectTarget.id,
-        previousResult: rejectTarget.submittedResult || '—',
-        newResult: rejectTarget.submittedResult || '—',
-        previousStatus: rejectTarget.status,
+        roundNumber: target.roundNumber,
+        boardNumber: target.boardNumber,
+        matchId: target.id,
+        previousResult: target.submittedResult || '—',
+        newResult: target.submittedResult || '—',
+        previousStatus: target.status,
         newStatus: 'REJEITADO',
         changedBy: user.uid,
         changedByName: profile.displayName.slice(0, 120),
@@ -772,16 +796,26 @@ export function ChiefArbiterPanelView({
       });
 
       await batch.commit();
-      dismissNewIds([rejectTarget.id]);
-      setRejectTarget(null);
-      setRejectReason('');
+      dismissNewIds([target.id]);
+      return true;
     } catch (err) {
       setFeedback({
         type: 'error',
         text: formatReadableError(err, 'Erro ao rejeitar resultado.'),
       });
+      return false;
     } finally {
       setBusyAction(false);
+    }
+  };
+
+  const handleConfirmReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectTarget) return;
+    const ok = await rejectMatchWithReason(rejectTarget, rejectReason);
+    if (ok) {
+      setRejectTarget(null);
+      setRejectReason('');
     }
   };
 
@@ -1624,31 +1658,48 @@ export function ChiefArbiterPanelView({
             })}
           </div>
 
-          <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-lg shrink-0">
-            <button
-              type="button"
-              onClick={() => setViewMode('LIST')}
-              className={`min-h-[36px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                viewMode === 'LIST'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-              Lista
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('GRID')}
-              className={`min-h-[36px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                viewMode === 'GRID'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              Mapa de Mesas
-            </button>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
+            {waitingQueue.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setQueueReviewOpen(true)}
+                title="Abrir conferência em fila (um resultado por vez)"
+                className="min-h-[38px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#0F1E36] hover:bg-[#192F52] text-white dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                <ListChecks className="w-3.5 h-3.5 shrink-0" />
+                <span>Revisar fila</span>
+                <span className="font-mono text-[11px] tabular-nums opacity-85">
+                  ({waitingQueue.length})
+                </span>
+              </button>
+            )}
+
+            <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-lg shrink-0">
+              <button
+                type="button"
+                onClick={() => setViewMode('LIST')}
+                className={`min-h-[36px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  viewMode === 'LIST'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                Lista
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('GRID')}
+                className={`min-h-[36px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  viewMode === 'GRID'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                Mapa de Mesas
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1938,7 +1989,16 @@ export function ChiefArbiterPanelView({
                 : `${newArrivalIds.length} novos resultados recebidos em tempo real aguardando conferência.`}
             </span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {waitingQueue.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setQueueReviewOpen(true)}
+                className="px-2.5 py-1 rounded-md bg-[#0F1E36] hover:bg-[#192F52] text-white font-semibold cursor-pointer transition-colors"
+              >
+                Revisar fila ({waitingQueue.length})
+              </button>
+            )}
             {statusFilter !== 'AGUARDANDO_CONFERENCIA' && (
               <button
                 type="button"
@@ -2251,6 +2311,9 @@ export function ChiefArbiterPanelView({
                     <div className="space-y-2.5 py-2 border-y border-slate-100 dark:border-slate-800">
                       <div className="flex items-center gap-2 min-w-0">
                         <ChessPawnIcon pieceColor="white" className="w-5 h-5 shrink-0" />
+                        {m.whiteFederation && (
+                          <FederationBadge code={m.whiteFederation} showCode={false} size="xs" />
+                        )}
                         {outcomes.white && <PlayerOutcomeTag outcome={outcomes.white} compact />}
                         <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate min-w-0">
                           {m.whiteTitle ? (
@@ -2264,6 +2327,9 @@ export function ChiefArbiterPanelView({
 
                       <div className="flex items-center gap-2 min-w-0">
                         <ChessPawnIcon pieceColor="black" className="w-5 h-5 shrink-0" />
+                        {m.blackFederation && (
+                          <FederationBadge code={m.blackFederation} showCode={false} size="xs" />
+                        )}
                         {outcomes.black && <PlayerOutcomeTag outcome={outcomes.black} compact />}
                         <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate min-w-0">
                           {m.blackTitle ? (
@@ -2431,6 +2497,9 @@ export function ChiefArbiterPanelView({
                         <td className="py-3 px-3 font-medium text-slate-900 dark:text-slate-100">
                           <div className="flex items-center gap-2">
                             <ChessPawnIcon pieceColor="white" className="w-5 h-5 shrink-0" />
+                            {m.whiteFederation && (
+                              <FederationBadge code={m.whiteFederation} showCode={false} size="xs" />
+                            )}
                             {outcomes.white && <PlayerOutcomeTag outcome={outcomes.white} compact />}
                             <span>
                               {m.whiteTitle ? (
@@ -2443,6 +2512,9 @@ export function ChiefArbiterPanelView({
                         <td className="py-3 px-3 font-medium text-slate-900 dark:text-slate-100">
                           <div className="flex items-center gap-2">
                             <ChessPawnIcon pieceColor="black" className="w-5 h-5 shrink-0" />
+                            {m.blackFederation && (
+                              <FederationBadge code={m.blackFederation} showCode={false} size="xs" />
+                            )}
                             {outcomes.black && <PlayerOutcomeTag outcome={outcomes.black} compact />}
                             <span>
                               {m.blackTitle ? (
@@ -2573,7 +2645,7 @@ export function ChiefArbiterPanelView({
                 <div className="flex items-start gap-2.5">
                   <ChessPawnIcon pieceColor="white" className="w-5 h-5 shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1 flex flex-col items-start gap-1">
-                    <div className="flex flex-wrap items-baseline gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {detailTarget.whiteTitle && (
                         <span className="font-mono text-xs text-slate-500">
                           {detailTarget.whiteTitle}
@@ -2582,6 +2654,14 @@ export function ChiefArbiterPanelView({
                       <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {detailTarget.whitePlayerName}
                       </span>
+                      {detailTarget.whiteFederation && (
+                        <FederationBadge
+                          code={detailTarget.whiteFederation}
+                          showCode
+                          showName
+                          size="xs"
+                        />
+                      )}
                       {detailTarget.whiteRating ? (
                         <span className="font-mono text-xs text-slate-400">
                           ({detailTarget.whiteRating})
@@ -2597,7 +2677,7 @@ export function ChiefArbiterPanelView({
                 <div className="flex items-start gap-2.5">
                   <ChessPawnIcon pieceColor="black" className="w-5 h-5 shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1 flex flex-col items-start gap-1">
-                    <div className="flex flex-wrap items-baseline gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {detailTarget.blackTitle && (
                         <span className="font-mono text-xs text-slate-500">
                           {detailTarget.blackTitle}
@@ -2606,6 +2686,14 @@ export function ChiefArbiterPanelView({
                       <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {detailTarget.blackPlayerName}
                       </span>
+                      {detailTarget.blackFederation && (
+                        <FederationBadge
+                          code={detailTarget.blackFederation}
+                          showCode
+                          showName
+                          size="xs"
+                        />
+                      )}
                       {detailTarget.blackRating ? (
                         <span className="font-mono text-xs text-slate-400">
                           ({detailTarget.blackRating})
@@ -2932,6 +3020,24 @@ export function ChiefArbiterPanelView({
             open={qrModalOpen}
             onClose={() => setQrModalOpen(false)}
             tournament={selectedTournament}
+          />
+        </Suspense>
+      )}
+      {queueReviewOpen && (
+        <Suspense fallback={null}>
+          <QueueReviewModal
+            open={queueReviewOpen}
+            onClose={() => setQueueReviewOpen(false)}
+            tournamentName={selectedTournament?.name || 'Torneio'}
+            roundNumber={selectedRound}
+            waitingQueue={waitingQueue}
+            totalPlayable={metrics.total}
+            approvedCount={metrics.approved}
+            busyAction={busyAction}
+            suspendShortcuts={Boolean(editTarget || rejectTarget || finalizeModalOpen)}
+            onApprove={handleApproveSingle}
+            onReject={rejectMatchWithReason}
+            onEdit={(match) => openEditModal(match)}
           />
         </Suspense>
       )}

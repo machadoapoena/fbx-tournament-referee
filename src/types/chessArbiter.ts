@@ -195,11 +195,13 @@ export interface MatchRecord {
   whitePlayerName: string;
   whiteTitle?: string;
   whiteFideId?: string;
+  whiteFederation?: string;
   whiteRating?: number;
   blackPlayerId?: string;
   blackPlayerName: string;
   blackTitle?: string;
   blackFideId?: string;
+  blackFederation?: string;
   blackRating?: number;
   chessResultsResult?: string;
   submittedResult?: string;

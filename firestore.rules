@@ -173,8 +173,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'tournamentId', 'roundNumber', 'boardNumber', 'whitePlayerName', 'blackPlayerName', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'tournamentId', 'roundNumber', 'boardNumber',
-          'whitePlayerId', 'whitePlayerName', 'whiteTitle', 'whiteFideId', 'whiteRating',
-          'blackPlayerId', 'blackPlayerName', 'blackTitle', 'blackFideId', 'blackRating',
+          'whitePlayerId', 'whitePlayerName', 'whiteTitle', 'whiteFideId', 'whiteFederation', 'whiteRating',
+          'blackPlayerId', 'blackPlayerName', 'blackTitle', 'blackFideId', 'blackFederation', 'blackRating',
           'chessResultsResult', 'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
           'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason', 'incidentNote',
           'assignedArbiterId', 'assignedArbiterUid', 'assignedArbiterName',
@@ -189,11 +189,13 @@ service cloud.firestore {
         && data.whitePlayerName is string && data.whitePlayerName.size() >= 1 && data.whitePlayerName.size() <= 160
         && (!('whiteTitle' in data) || (data.whiteTitle is string && data.whiteTitle.size() <= 16))
         && (!('whiteFideId' in data) || (data.whiteFideId is string && data.whiteFideId.size() <= 24))
+        && (!('whiteFederation' in data) || (data.whiteFederation is string && data.whiteFederation.size() <= 10))
         && (!('whiteRating' in data) || (data.whiteRating is int && data.whiteRating >= 0 && data.whiteRating <= 4000))
         && (!('blackPlayerId' in data) || (data.blackPlayerId is string && data.blackPlayerId.size() <= 128))
         && data.blackPlayerName is string && data.blackPlayerName.size() >= 1 && data.blackPlayerName.size() <= 160
         && (!('blackTitle' in data) || (data.blackTitle is string && data.blackTitle.size() <= 16))
         && (!('blackFideId' in data) || (data.blackFideId is string && data.blackFideId.size() <= 24))
+        && (!('blackFederation' in data) || (data.blackFederation is string && data.blackFederation.size() <= 10))
         && (!('blackRating' in data) || (data.blackRating is int && data.blackRating >= 0 && data.blackRating <= 4000))
         && (!('chessResultsResult' in data) || (data.chessResultsResult is string && data.chessResultsResult.size() <= 32))
         && (!('submittedResult' in data) || (data.submittedResult is string && data.submittedResult.size() <= 32))
@@ -461,8 +463,8 @@ service cloud.firestore {
             (
               (isAdmin() || isChiefArbiterUser())
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'whitePlayerId', 'whitePlayerName', 'whiteTitle', 'whiteFideId', 'whiteRating',
-                'blackPlayerId', 'blackPlayerName', 'blackTitle', 'blackFideId', 'blackRating',
+                'whitePlayerId', 'whitePlayerName', 'whiteTitle', 'whiteFideId', 'whiteFederation', 'whiteRating',
+                'blackPlayerId', 'blackPlayerName', 'blackTitle', 'blackFideId', 'blackFederation', 'blackRating',
                 'chessResultsResult', 'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
                 'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason', 'incidentNote',
                 'assignedArbiterId', 'assignedArbiterUid', 'assignedArbiterName',

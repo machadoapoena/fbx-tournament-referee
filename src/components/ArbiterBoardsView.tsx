@@ -48,6 +48,7 @@ import {
   type MatchStatus,
 } from '../types/chessArbiter';
 import { ChessBoardIcon, ChessPawnIcon } from './ChessEmblem';
+import { FederationBadge } from './FederationBadge';
 import { PlayerOutcomeTag } from './PlayerOutcomeTag';
 
 export { getPlayerOutcomes, isNonPlayableMatch, PlayerOutcomeTag, type PlayerOutcome };
@@ -1169,6 +1170,9 @@ export function ArbiterBoardsView({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 py-2 border-y border-slate-100 dark:border-slate-800">
                   <div className="flex items-center gap-2 min-w-0">
                     <ChessPawnIcon pieceColor="white" className="w-4 h-4 shrink-0" />
+                    {match.whiteFederation && (
+                      <FederationBadge code={match.whiteFederation} showCode={false} size="xs" />
+                    )}
                     {outcomes.white && <PlayerOutcomeTag outcome={outcomes.white} compact />}
                     <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate min-w-0 leading-snug">
                       {match.whiteTitle ? (
@@ -1182,6 +1186,9 @@ export function ArbiterBoardsView({
 
                   <div className="flex items-center gap-2 min-w-0">
                     <ChessPawnIcon pieceColor="black" className="w-4 h-4 shrink-0" />
+                    {match.blackFederation && (
+                      <FederationBadge code={match.blackFederation} showCode={false} size="xs" />
+                    )}
                     {outcomes.black && <PlayerOutcomeTag outcome={outcomes.black} compact />}
                     <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate min-w-0 leading-snug">
                       {match.blackTitle ? (

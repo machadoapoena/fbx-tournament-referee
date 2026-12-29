@@ -45,6 +45,7 @@ import {
   type MatchRecord,
   type PlayerRecord,
 } from '../types/chessArbiter';
+import { FederationBadge } from './FederationBadge';
 
 function normalizeNameForMatch(name: string): string {
   return name
@@ -385,6 +386,9 @@ export function RoundSyncAndBoardsView() {
             ? { whiteTitle: (pairing.whiteTitle || whitePlayer?.title || '').slice(0, 16) }
             : {}),
           ...(whitePlayer?.fideId ? { whiteFideId: whitePlayer.fideId.slice(0, 24) } : {}),
+          ...(whitePlayer?.federation
+            ? { whiteFederation: whitePlayer.federation.trim().toUpperCase().slice(0, 10) }
+            : {}),
           whiteRating: Math.max(0, Math.min(4000, pairing.whiteRating || whitePlayer?.rating || 0)),
         };
 
@@ -395,6 +399,9 @@ export function RoundSyncAndBoardsView() {
             ? { blackTitle: (pairing.blackTitle || blackPlayer?.title || '').slice(0, 16) }
             : {}),
           ...(blackPlayer?.fideId ? { blackFideId: blackPlayer.fideId.slice(0, 24) } : {}),
+          ...(blackPlayer?.federation
+            ? { blackFederation: blackPlayer.federation.trim().toUpperCase().slice(0, 10) }
+            : {}),
           blackRating: Math.max(0, Math.min(4000, pairing.blackRating || blackPlayer?.rating || 0)),
         };
 
@@ -430,10 +437,13 @@ export function RoundSyncAndBoardsView() {
         const pairingChanged =
           existing.whitePlayerName !== whiteFields.whitePlayerName ||
           existing.blackPlayerName !== blackFields.blackPlayerName;
+        const federationChanged =
+          (existing.whiteFederation || '') !== (whiteFields.whiteFederation || '') ||
+          (existing.blackFederation || '') !== (blackFields.blackFederation || '');
         const publishedResultChanged =
           (existing.chessResultsResult || '') !== (pairing.chessResultsResult || '');
 
-        if (!pairingChanged && !publishedResultChanged) {
+        if (!pairingChanged && !publishedResultChanged && !federationChanged) {
           ignored += 1;
           continue;
         }
@@ -1149,20 +1159,30 @@ export function RoundSyncAndBoardsView() {
                         {String(m.boardNumber).padStart(2, '0')}
                       </td>
                       <td className="py-3 px-4">
-                        {m.whiteTitle ? (
-                          <span className="font-mono text-xs text-slate-500 mr-1">{m.whiteTitle}</span>
-                        ) : null}
-                        <span className="font-medium text-slate-900 dark:text-slate-100">
-                          {m.whitePlayerName}
-                        </span>
+                        <div className="inline-flex items-center gap-1.5 flex-wrap">
+                          {m.whiteFederation && (
+                            <FederationBadge code={m.whiteFederation} showCode={false} size="xs" />
+                          )}
+                          {m.whiteTitle ? (
+                            <span className="font-mono text-xs text-slate-500">{m.whiteTitle}</span>
+                          ) : null}
+                          <span className="font-medium text-slate-900 dark:text-slate-100">
+                            {m.whitePlayerName}
+                          </span>
+                        </div>
                       </td>
                       <td className="py-3 px-4">
-                        {m.blackTitle ? (
-                          <span className="font-mono text-xs text-slate-500 mr-1">{m.blackTitle}</span>
-                        ) : null}
-                        <span className="font-medium text-slate-900 dark:text-slate-100">
-                          {m.blackPlayerName}
-                        </span>
+                        <div className="inline-flex items-center gap-1.5 flex-wrap">
+                          {m.blackFederation && (
+                            <FederationBadge code={m.blackFederation} showCode={false} size="xs" />
+                          )}
+                          {m.blackTitle ? (
+                            <span className="font-mono text-xs text-slate-500">{m.blackTitle}</span>
+                          ) : null}
+                          <span className="font-medium text-slate-900 dark:text-slate-100">
+                            {m.blackPlayerName}
+                          </span>
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">
                         {MATCH_STATUS_LABELS[m.status]}

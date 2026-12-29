@@ -35,6 +35,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { db } from '../lib/firebase';
+import { matchesFederationSearch } from '../lib/federation';
 import { formatReadableError } from '../lib/firestoreErrors';
 import { getPlayerOutcomes, isNonPlayableMatch } from '../lib/matchOutcomes';
 import { buildShowroomPublicUrl } from '../lib/showroomUrl';
@@ -45,6 +46,7 @@ import {
   type TournamentRecord,
 } from '../types/chessArbiter';
 import { ChessPawnIcon } from './ChessEmblem';
+import { FederationBadge } from './FederationBadge';
 import { PlayerOutcomeTag } from './PlayerOutcomeTag';
 
 interface ShowroomModalProps {
@@ -638,7 +640,12 @@ export function ShowroomModal({
 
       const white = normalizeSearchText(m.whitePlayerName || '');
       const black = normalizeSearchText(m.blackPlayerName || '');
-      return white.includes(rawTerm) || black.includes(rawTerm);
+      return (
+        white.includes(rawTerm) ||
+        black.includes(rawTerm) ||
+        matchesFederationSearch(m.whiteFederation, rawTerm) ||
+        matchesFederationSearch(m.blackFederation, rawTerm)
+      );
     });
 
     if (!isTvMode && favoriteKeySet.size > 0) {
@@ -685,6 +692,16 @@ export function ShowroomModal({
     return (officialStandings?.standings || []).filter((r) => isPlayerFavorite(r.name)).length;
   }, [officialStandings, isTvMode, favoriteKeySet.size, isPlayerFavorite]);
 
+  const standingsFedByName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of officialStandings?.standings || []) {
+      if (r.name && r.federation) {
+        map.set(normalizeSearchText(r.name), r.federation);
+      }
+    }
+    return map;
+  }, [officialStandings]);
+
   const filteredOfficialRows = useMemo(() => {
     const rows = officialStandings?.standings || [];
     if (isTvMode) return rows;
@@ -692,7 +709,10 @@ export function ShowroomModal({
     const filtered = rows.filter((r) => {
       if (favoritesOnly && !isPlayerFavorite(r.name)) return false;
       if (!term) return true;
-      return normalizeSearchText(r.name).includes(term);
+      return (
+        normalizeSearchText(r.name).includes(term) ||
+        matchesFederationSearch(r.federation, term)
+      );
     });
     if (favoriteKeySet.size > 0) {
       return [...filtered].sort((a, b) => {
@@ -1402,9 +1422,16 @@ export function ShowroomModal({
                                     {row.name}
                                   </span>
                                   {row.federation && (
-                                    <span className="font-mono text-[11px] text-slate-400">
-                                      {row.federation}
-                                    </span>
+                                    <FederationBadge
+                                      code={row.federation}
+                                      showCode
+                                      size={isTvMode ? 'md' : 'sm'}
+                                      codeClassName={
+                                        isTvMode
+                                          ? 'font-mono text-xs text-slate-300'
+                                          : 'font-mono text-[11px] text-slate-500 dark:text-slate-400'
+                                      }
+                                    />
                                   )}
                                 </div>
                               </td>
@@ -1581,6 +1608,24 @@ export function ShowroomModal({
                               )}
                             </div>
                             <div className="flex items-center gap-2 flex-wrap">
+                              {(currentSlide.whiteFederation ||
+                                standingsFedByName.get(
+                                  normalizeSearchText(currentSlide.whitePlayerName),
+                                )) && (
+                                <FederationBadge
+                                  code={
+                                    currentSlide.whiteFederation ||
+                                    standingsFedByName.get(
+                                      normalizeSearchText(currentSlide.whitePlayerName),
+                                    )
+                                  }
+                                  showCode
+                                  showName={isTvMode}
+                                  size="sm"
+                                  codeClassName="font-mono text-xs text-slate-300"
+                                  nameClassName="text-xs text-slate-400"
+                                />
+                              )}
                               {currentSlide.whiteRating ? (
                                 <span className="font-mono text-xs text-slate-400">
                                   Rating {currentSlide.whiteRating}
@@ -1673,6 +1718,24 @@ export function ShowroomModal({
                                   Rating {currentSlide.blackRating}
                                 </span>
                               ) : null}
+                              {(currentSlide.blackFederation ||
+                                standingsFedByName.get(
+                                  normalizeSearchText(currentSlide.blackPlayerName),
+                                )) && (
+                                <FederationBadge
+                                  code={
+                                    currentSlide.blackFederation ||
+                                    standingsFedByName.get(
+                                      normalizeSearchText(currentSlide.blackPlayerName),
+                                    )
+                                  }
+                                  showCode
+                                  showName={isTvMode}
+                                  size="sm"
+                                  codeClassName="font-mono text-xs text-slate-300"
+                                  nameClassName="text-xs text-slate-400"
+                                />
+                              )}
                             </div>
                           </div>
                         </div>
@@ -2218,6 +2281,21 @@ export function ShowroomModal({
                             <div className="flex items-center justify-between gap-2 min-w-0">
                               <div className="flex items-center gap-2 min-w-0">
                                 <ChessPawnIcon pieceColor="white" className="w-3.5 h-3.5 shrink-0" />
+                                {(m.whiteFederation ||
+                                  standingsFedByName.get(
+                                    normalizeSearchText(m.whitePlayerName),
+                                  )) && (
+                                  <FederationBadge
+                                    code={
+                                      m.whiteFederation ||
+                                      standingsFedByName.get(
+                                        normalizeSearchText(m.whitePlayerName),
+                                      )
+                                    }
+                                    showCode={false}
+                                    size="xs"
+                                  />
+                                )}
                                 <p
                                   className={`text-xs sm:text-sm font-semibold truncate ${
                                     isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'
@@ -2272,6 +2350,21 @@ export function ShowroomModal({
                             <div className="flex items-center justify-between gap-2 min-w-0">
                               <div className="flex items-center gap-2 min-w-0">
                                 <ChessPawnIcon pieceColor="black" className="w-3.5 h-3.5 shrink-0" />
+                                {(m.blackFederation ||
+                                  standingsFedByName.get(
+                                    normalizeSearchText(m.blackPlayerName),
+                                  )) && (
+                                  <FederationBadge
+                                    code={
+                                      m.blackFederation ||
+                                      standingsFedByName.get(
+                                        normalizeSearchText(m.blackPlayerName),
+                                      )
+                                    }
+                                    showCode={false}
+                                    size="xs"
+                                  />
+                                )}
                                 <p
                                   className={`text-xs sm:text-sm font-semibold truncate ${
                                     isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'

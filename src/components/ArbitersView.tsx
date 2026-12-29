@@ -28,12 +28,14 @@ import { useAuth } from '../context/AuthContext';
 import { useTournamentData } from '../context/TournamentDataContext';
 import { db, getSecondaryAuth } from '../lib/firebase';
 import { formatReadableError } from '../lib/firestoreErrors';
+import { resolveFederation } from '../lib/federation';
 import {
   ARBITER_TITLES,
   ROLE_LABELS,
   type ArbiterRecord,
   type UserRole,
 } from '../types/chessArbiter';
+import { FederationBadge } from './FederationBadge';
 
 interface ArbiterFormState {
   fullName: string;
@@ -556,9 +558,14 @@ export function ArbitersView() {
                         ) : null}
                         {arb.fullName}
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        {arb.linkedUid ? 'Conta vinculada' : 'Aguardando 1º login'}
-                        {arb.federation ? ` · ${arb.federation}` : ''}
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        <span>{arb.linkedUid ? 'Conta vinculada' : 'Aguardando 1º login'}</span>
+                        {arb.federation && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <FederationBadge code={arb.federation} showCode size="xs" />
+                          </>
+                        )}
                       </div>
                     </td>
                     <td className="py-3 px-4">
@@ -841,15 +848,20 @@ export function ArbitersView() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Federação
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Federação / UF
+                    </label>
+                    {resolveFederation(form.federation) && (
+                      <FederationBadge code={form.federation} showCode={false} showName size="xs" />
+                    )}
+                  </div>
                   <input
                     type="text"
                     maxLength={10}
                     value={form.federation}
                     onChange={(e) => setForm((f) => ({ ...f, federation: e.target.value }))}
-                    placeholder="BRA"
+                    placeholder="BRA ou SP"
                     className="w-full min-h-[42px] px-3.5 py-2 text-sm font-mono uppercase bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200"
                   />
                 </div>
