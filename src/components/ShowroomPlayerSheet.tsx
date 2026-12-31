@@ -70,7 +70,6 @@ interface UnifiedHistoryRow {
   opponentFed?: string;
   opponentClub?: string;
   opponentPoints?: string;
-  scoreText: string;
   myOutcome: PlayerOutcome | null;
   canOpenOpponent: boolean;
   inProgress: boolean;
@@ -118,17 +117,6 @@ function outcomeFromCrSingleResult(rawResult: string): PlayerOutcome | null {
   if (cleaned === '½' || cleaned === '0.5' || cleaned === '0,5' || cleaned === '1/2') return 'EMPATE';
   if (cleaned === '0' || cleaned === '-' || cleaned === '0k' || cleaned === '-k') return 'DERROTA';
   return null;
-}
-
-function formatCrSingleResultScore(rawResult: string, color: 'white' | 'black' | null): string {
-  const cleaned = rawResult.trim();
-  if (!cleaned) return '—';
-  if (cleaned === '1') return color === 'black' ? '0 - 1' : color === 'white' ? '1 - 0' : '1';
-  if (cleaned === '0') return color === 'black' ? '1 - 0' : color === 'white' ? '0 - 1' : '0';
-  if (cleaned === '½' || cleaned === '0.5' || cleaned === '0,5') return '½ - ½';
-  if (cleaned === '+') return color === 'black' ? '- - +' : '+ - -';
-  if (cleaned === '-') return color === 'black' ? '+ - -' : '- - +';
-  return cleaned;
 }
 
 export function ShowroomPlayerSheet({
@@ -483,11 +471,6 @@ export function ShowroomPlayerSheet({
         opponentFed: opponentFed || undefined,
         opponentClub: cr.opponentClub || undefined,
         opponentPoints: cr.opponentPoints || undefined,
-        scoreText: nonPlayable
-          ? cr.result
-            ? `BYE (${cr.result})`
-            : 'BYE'
-          : formatCrSingleResultScore(cr.result, cr.color),
         myOutcome,
         canOpenOpponent: !nonPlayable && isSelectablePlayerName(cr.opponentName),
         inProgress: !nonPlayable && !cr.result,
@@ -503,15 +486,6 @@ export function ShowroomPlayerSheet({
       const cr = crRoundsByNumber.get(m.roundNumber);
       const hasAppResult = Boolean(m.submittedResult || m.chessResultsResult);
       const crOutcome = cr ? outcomeFromCrSingleResult(cr.result) : null;
-
-      const scoreText = p.nonPlayable
-        ? 'BYE'
-        : hasAppResult
-          ? m.submittedResult || m.chessResultsResult || '—'
-          : cr && cr.result
-            ? formatCrSingleResultScore(cr.result, cr.color ?? (p.isWhite ? 'white' : 'black'))
-            : '—';
-
       const myOutcome = p.myOutcome ?? crOutcome;
 
       rowsByRound.set(m.roundNumber, {
@@ -529,7 +503,6 @@ export function ShowroomPlayerSheet({
         opponentFed: p.opponentFed || cr?.opponentFederation || undefined,
         opponentClub: cr?.opponentClub || undefined,
         opponentPoints: cr?.opponentPoints || undefined,
-        scoreText,
         myOutcome,
         canOpenOpponent: p.canOpenOpponent,
         inProgress: !p.nonPlayable && !hasAppResult && !(cr && cr.result),
@@ -1138,10 +1111,7 @@ export function ShowroomPlayerSheet({
                         </div>
                       </div>
 
-                      <div className="flex flex-col items-end gap-1 shrink-0">
-                        <span className="font-mono text-xs font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                          {row.scoreText}
-                        </span>
+                      <div className="flex items-center justify-end shrink-0">
                         {row.myOutcome ? (
                           <PlayerOutcomeTag outcome={row.myOutcome} compact />
                         ) : row.nonPlayable ? (
