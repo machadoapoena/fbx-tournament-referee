@@ -86,6 +86,43 @@ function normalizePlayerKey(value?: string): string {
     .trim();
 }
 
+type FullscreenCapableElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+  msRequestFullscreen?: () => Promise<void> | void;
+};
+
+type FullscreenCapableDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  msFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+  msExitFullscreen?: () => Promise<void> | void;
+  webkitFullscreenEnabled?: boolean;
+  msFullscreenEnabled?: boolean;
+};
+
+function getActiveFullscreenElement(): Element | null {
+  if (typeof document === 'undefined') return null;
+  const doc = document as FullscreenCapableDocument;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? doc.msFullscreenElement ?? null;
+}
+
+function isBrowserFullscreenSupported(): boolean {
+  if (typeof document === 'undefined') return false;
+  const doc = document as FullscreenCapableDocument;
+  const root = document.documentElement as FullscreenCapableElement | null;
+  const hasApi = Boolean(
+    root &&
+      (typeof root.requestFullscreen === 'function' ||
+        typeof root.webkitRequestFullscreen === 'function' ||
+        typeof root.msRequestFullscreen === 'function'),
+  );
+  if (!hasApi) return false;
+  if (typeof doc.fullscreenEnabled === 'boolean') return doc.fullscreenEnabled;
+  if (typeof doc.webkitFullscreenEnabled === 'boolean') return doc.webkitFullscreenEnabled;
+  if (typeof doc.msFullscreenEnabled === 'boolean') return doc.msFullscreenEnabled;
+  return true;
+}
+
 export function ShowroomModal({
   open,
   onClose,
@@ -104,6 +141,7 @@ export function ShowroomModal({
   const [carouselResetTick, setCarouselResetTick] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [isTvMode, setIsTvMode] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [tvAutoRotateTabs, setTvAutoRotateTabs] = useState(false);
   const [tvWakeLockEnabled, setTvWakeLockEnabled] = useState(true);
@@ -117,6 +155,7 @@ export function ShowroomModal({
   const [selectedPlayer, setSelectedPlayer] = useState<SelectedShowroomPlayer | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nativeFullscreenRef = useRef(false);
+  const fullscreenSupported = useMemo(() => isBrowserFullscreenSupported(), []);
 
   const { supported: wakeLockSupported, active: wakeLockActive } = useWakeLock(
     open && isTvMode && tvWakeLockEnabled,
@@ -622,28 +661,50 @@ export function ShowroomModal({
     return playable.length > 0 ? playable : activeMatches;
   }, [activeMatches]);
 
-  const enterTvMode = useCallback(async () => {
-    setIsTvMode(true);
-    const el = containerRef.current;
-    if (el && typeof el.requestFullscreen === 'function') {
+  const requestNativeFullscreen = useCallback(async () => {
+    if (typeof document === 'undefined') return false;
+    const targets = [containerRef.current, document.documentElement].filter(
+      (node): node is FullscreenCapableElement => Boolean(node),
+    );
+    for (const target of targets) {
+      const requestFn =
+        target.requestFullscreen ||
+        target.webkitRequestFullscreen ||
+        target.msRequestFullscreen;
+      if (typeof requestFn !== 'function') continue;
       try {
-        await el.requestFullscreen();
-        nativeFullscreenRef.current = document.fullscreenElement === el;
+        await requestFn.call(target);
+        const active = Boolean(getActiveFullscreenElement());
+        nativeFullscreenRef.current = active;
+        setIsNativeFullscreen(active);
+        if (active) return true;
       } catch {
-        // Fallback to full-viewport CSS TV mode (e.g., inside restricted iframes)
-        nativeFullscreenRef.current = false;
+        // Fallback to next candidate or full-viewport CSS TV mode (e.g., inside restricted iframes)
       }
     }
+    nativeFullscreenRef.current = false;
+    setIsNativeFullscreen(false);
+    return false;
   }, []);
+
+  const enterTvMode = useCallback(async () => {
+    setIsTvMode(true);
+    await requestNativeFullscreen();
+  }, [requestNativeFullscreen]);
 
   const exitTvMode = useCallback(async () => {
     setIsTvMode(false);
     nativeFullscreenRef.current = false;
-    if (typeof document !== 'undefined' && document.fullscreenElement) {
-      try {
-        await document.exitFullscreen();
-      } catch {
-        // Ignore if already exited
+    setIsNativeFullscreen(false);
+    if (typeof document !== 'undefined' && getActiveFullscreenElement()) {
+      const doc = document as FullscreenCapableDocument;
+      const exitFn = doc.exitFullscreen || doc.webkitExitFullscreen || doc.msExitFullscreen;
+      if (typeof exitFn === 'function') {
+        try {
+          await exitFn.call(doc);
+        } catch {
+          // Ignore if already exited
+        }
       }
     }
   }, []);
@@ -651,25 +712,40 @@ export function ShowroomModal({
   useEffect(() => {
     const onFullscreenChange = () => {
       const el = containerRef.current;
-      const isNativeActive = Boolean(el && document.fullscreenElement === el);
+      const fsEl = getActiveFullscreenElement();
+      const isNativeActive = Boolean(
+        fsEl && (fsEl === el || fsEl === document.documentElement),
+      );
+      setIsNativeFullscreen(isNativeActive);
       if (nativeFullscreenRef.current && !isNativeActive) {
         nativeFullscreenRef.current = false;
         setIsTvMode(false);
       }
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    document.addEventListener('MSFullscreenChange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+      document.removeEventListener('MSFullscreenChange', onFullscreenChange);
+    };
   }, []);
 
   useEffect(() => {
     if (!open || !isTvMode) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         void exitTvMode();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [open, isTvMode, exitTvMode]);
 
   useEffect(() => {
@@ -1129,18 +1205,27 @@ export function ShowroomModal({
 
   // Lazy-generate QR Code locally only when TV Mode and QR overlay are active
   useEffect(() => {
-    if (!open || !isTvMode || !showTvQr || !activeTournamentId) {
+    if (!open || !isTvMode || !showTvQr) {
       setTvQrDataUrl('');
       return;
     }
 
     let cancelled = false;
-    const publicUrl = buildShowroomPublicUrl(activeTournamentId);
+    const publicUrl = activeTournamentId
+      ? buildShowroomPublicUrl(activeTournamentId)
+      : typeof window !== 'undefined'
+        ? window.location.href
+        : '';
+
+    if (!publicUrl) {
+      setTvQrDataUrl('');
+      return;
+    }
 
     import('qrcode')
       .then(({ default: QRCode }) =>
         QRCode.toDataURL(publicUrl, {
-          width: 180,
+          width: 240,
           margin: 1,
           errorCorrectionLevel: 'M',
           color: {
@@ -1192,7 +1277,7 @@ export function ShowroomModal({
         ref={containerRef}
         className={
           isTvMode
-            ? 'relative w-screen h-screen bg-slate-950 text-white flex flex-col overflow-hidden'
+            ? 'relative w-screen h-[100dvh] bg-slate-950 text-white flex flex-col overflow-hidden'
             : 'relative max-w-7xl w-full max-h-[96vh] sm:max-h-[94vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden'
         }
       >
@@ -1200,7 +1285,7 @@ export function ShowroomModal({
         <div
           className={
             isTvMode
-              ? 'px-4 py-3 sm:px-6 sm:py-3.5 border-b border-slate-800/90 flex flex-col gap-2.5 bg-slate-950 shrink-0'
+              ? 'px-4 py-2.5 sm:px-6 sm:py-3 border-b border-slate-800/90 flex flex-col gap-2 bg-slate-950 shrink-0'
               : 'px-3.5 py-3 sm:px-5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-2.5 sm:gap-3 bg-slate-50/80 dark:bg-slate-950/70 shrink-0'
           }
         >
@@ -1353,14 +1438,14 @@ export function ShowroomModal({
                 </button>
               )}
 
-              {isTvMode && activeTournamentId && (
+              {isTvMode && (
                 <button
                   type="button"
                   onClick={() => setShowTvQr((prev) => !prev)}
                   aria-pressed={showTvQr}
                   aria-label={showTvQr ? 'Ocultar QR Code no Modo TV' : 'Exibir QR Code no Modo TV'}
-                  title={showTvQr ? 'Ocultar QR Code no canto da TV' : 'Exibir QR Code no canto da TV'}
-                  className={`hidden sm:inline-flex min-h-[38px] items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
+                  title={showTvQr ? 'Ocultar QR Code suspenso no canto' : 'Exibir QR Code suspenso no canto'}
+                  className={`inline-flex min-h-[40px] sm:min-h-[38px] items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
                     showTvQr
                       ? 'bg-slate-800 border-slate-600 text-white'
                       : 'bg-slate-900 hover:bg-slate-800 text-slate-400 border-slate-700'
@@ -1368,6 +1453,19 @@ export function ShowroomModal({
                 >
                   <QrCode className="w-3.5 h-3.5" />
                   <span className="hidden md:inline">QR</span>
+                </button>
+              )}
+
+              {isTvMode && !isNativeFullscreen && fullscreenSupported && (
+                <button
+                  type="button"
+                  onClick={() => void requestNativeFullscreen()}
+                  aria-label="Ativar tela cheia do navegador"
+                  title="Expandir para tela cheia do navegador"
+                  className="inline-flex min-h-[40px] sm:min-h-[38px] items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-200 border border-emerald-500/50 cursor-pointer whitespace-nowrap transition-colors"
+                >
+                  <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Tela cheia</span>
                 </button>
               )}
 
@@ -1579,10 +1677,10 @@ export function ShowroomModal({
 
         {/* Scrollable Showroom Body */}
         <div
-          className={`flex-1 overflow-y-auto space-y-6 ${
+          className={`flex-1 overflow-y-auto no-scrollbar space-y-6 ${
             isTvMode
-              ? `p-6 lg:p-8 max-w-[1600px] w-full mx-auto ${
-                  showTvQr && tvQrDataUrl ? 'sm:pb-36' : ''
+              ? `w-full px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6 ${
+                  showTvQr && tvQrDataUrl ? 'pb-36 sm:pb-44' : ''
                 }`
               : 'p-4 sm:p-6'
           }`}
@@ -1727,7 +1825,7 @@ export function ShowroomModal({
                 {!isTvMode &&
                   (standingsFilterOptions.femaleCount > 0 ||
                     standingsFilterOptions.categories.length > 0) && (
-                    <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                       <button
                         type="button"
                         aria-pressed={standingsCategoryFilter === 'ALL'}
@@ -1907,7 +2005,7 @@ export function ShowroomModal({
                       </button>
                     </div>
                   )}
-                  <div className="overflow-x-auto">
+                  <div className="overflow-x-auto no-scrollbar">
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr
@@ -3318,17 +3416,26 @@ export function ShowroomModal({
           )}
         </div>
 
-        {/* Discreet Corner QR Code Overlay in TV Mode */}
+        {/* Floating Bottom-Right QR Code Overlay in TV Mode */}
         {isTvMode && showTvQr && tvQrDataUrl && (
-          <div className="hidden sm:flex flex-col items-center gap-1.5 p-2 rounded-xl bg-slate-900/90 backdrop-blur-md border border-slate-700/80 shadow-2xl absolute bottom-4 right-4 z-30 pointer-events-none select-none">
-            <div className="bg-white p-1.5 rounded-lg">
+          <div className="flex flex-col items-center gap-1.5 p-2 sm:p-2.5 rounded-2xl bg-slate-950/92 backdrop-blur-md border border-slate-700/80 shadow-2xl absolute bottom-4 right-4 sm:bottom-5 sm:right-5 z-40 select-none">
+            <button
+              type="button"
+              onClick={() => setShowTvQr(false)}
+              aria-label="Ocultar QR Code"
+              title="Ocultar QR Code"
+              className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-600 inline-flex items-center justify-center shadow-md cursor-pointer transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+            <div className="bg-white p-1.5 sm:p-2 rounded-xl shadow-inner">
               <img
                 src={tvQrDataUrl}
                 alt="QR Code para acompanhar o torneio no celular"
-                className="w-20 h-20 block"
+                className="w-20 h-20 sm:w-24 sm:h-24 lg:w-28 lg:h-28 block"
               />
             </div>
-            <span className="text-[10px] font-medium text-slate-300 tracking-tight whitespace-nowrap">
+            <span className="text-[10px] sm:text-[11px] font-semibold text-slate-200 tracking-tight whitespace-nowrap">
               Acompanhe no celular
             </span>
           </div>
