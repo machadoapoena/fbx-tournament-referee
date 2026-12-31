@@ -2272,6 +2272,9 @@ export function ShowroomModal({
                                     />
                                     <div className="min-w-0 flex-1 space-y-1">
                                       <div className="flex flex-wrap items-center gap-1.5">
+                                        {outcomes.white && (
+                                          <PlayerOutcomeTag outcome={outcomes.white} compact />
+                                        )}
                                         {slide.whiteTitle && (
                                           <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold leading-none">
                                             {slide.whiteTitle}
@@ -2332,8 +2335,8 @@ export function ShowroomModal({
                                           </button>
                                         )}
                                       </div>
-                                      <div className="flex items-center gap-2 flex-wrap">
-                                        {whiteFed && (
+                                      {whiteFed && (
+                                        <div className="flex items-center gap-2 flex-wrap">
                                           <FederationBadge
                                             code={whiteFed}
                                             showCode
@@ -2342,16 +2345,8 @@ export function ShowroomModal({
                                             codeClassName="font-mono text-[11px] text-slate-300"
                                             nameClassName="text-[11px] text-slate-400"
                                           />
-                                        )}
-                                        {slide.whiteRating ? (
-                                          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                                            {slide.whiteRating}
-                                          </span>
-                                        ) : null}
-                                        {outcomes.white && (
-                                          <PlayerOutcomeTag outcome={outcomes.white} compact />
-                                        )}
-                                      </div>
+                                        </div>
+                                      )}
                                     </div>
                                   </div>
 
@@ -2369,6 +2364,9 @@ export function ShowroomModal({
                                     />
                                     <div className="min-w-0 flex-1 space-y-1">
                                       <div className="flex flex-wrap items-center gap-1.5">
+                                        {outcomes.black && (
+                                          <PlayerOutcomeTag outcome={outcomes.black} compact />
+                                        )}
                                         {slide.blackTitle && (
                                           <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold leading-none">
                                             {slide.blackTitle}
@@ -2429,8 +2427,8 @@ export function ShowroomModal({
                                           </button>
                                         )}
                                       </div>
-                                      <div className="flex items-center gap-2 flex-wrap">
-                                        {blackFed && (
+                                      {blackFed && (
+                                        <div className="flex items-center gap-2 flex-wrap">
                                           <FederationBadge
                                             code={blackFed}
                                             showCode
@@ -2439,16 +2437,8 @@ export function ShowroomModal({
                                             codeClassName="font-mono text-[11px] text-slate-300"
                                             nameClassName="text-[11px] text-slate-400"
                                           />
-                                        )}
-                                        {slide.blackRating ? (
-                                          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                                            {slide.blackRating}
-                                          </span>
-                                        ) : null}
-                                        {outcomes.black && (
-                                          <PlayerOutcomeTag outcome={outcomes.black} compact />
-                                        )}
-                                      </div>
+                                        </div>
+                                      )}
                                     </div>
                                   </div>
                                 </div>
