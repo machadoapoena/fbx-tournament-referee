@@ -124,6 +124,8 @@ export function ShowroomModal({
 
   // Official Standings state (Chess-Results)
   const [standingsSearch, setStandingsSearch] = useState('');
+  const [standingsCategoryFilter, setStandingsCategoryFilter] = useState<string>('ALL');
+  const [standingsClubFilter, setStandingsClubFilter] = useState<string>('ALL');
   const [standingsPage, setStandingsPage] = useState(0);
   const [standingsPaused, setStandingsPaused] = useState(false);
   const [officialStandings, setOfficialStandings] = useState<ImportedStandingsResponse | null>(null);
@@ -580,6 +582,12 @@ export function ShowroomModal({
     setOfficialStandingsError(null);
   }, [activeTournamentId, activeRoundNumber]);
 
+  // Reset category/club filters when switching tournament
+  useEffect(() => {
+    setStandingsCategoryFilter('ALL');
+    setStandingsClubFilter('ALL');
+  }, [activeTournamentId]);
+
   // Load official standings when switching to Standings or changing tournament/round
   useEffect(() => {
     const needsStandings = viewTab === 'STANDINGS' || (isTvMode && tvAutoRotateTabs);
@@ -960,28 +968,139 @@ export function ShowroomModal({
     [slideIndexById],
   );
 
+  const standingsFilterOptions = useMemo(() => {
+    const rows = officialStandings?.standings || [];
+    let femaleCount = 0;
+    const categoryCounts = new Map<string, number>();
+    const clubCounts = new Map<string, number>();
+
+    for (const r of rows) {
+      if (r.gender === 'F') femaleCount += 1;
+      const cat = (r.category || '').trim();
+      if (cat) {
+        categoryCounts.set(cat, (categoryCounts.get(cat) || 0) + 1);
+      }
+      const club = (r.clubOrCity || '').trim();
+      if (club) {
+        clubCounts.set(club, (clubCounts.get(club) || 0) + 1);
+      }
+    }
+
+    const parseCategoryOrder = (label: string): [number, number, string] => {
+      const upper = label.toUpperCase();
+      const underMatch = upper.match(/^(?:U|SUB)[- ]?(\d+)$/);
+      if (underMatch) return [0, parseInt(underMatch[1], 10), upper];
+      const seniorMatch = upper.match(/^(?:S|VET|SEN)[- ]?(\d+)$/);
+      if (seniorMatch) return [1, parseInt(seniorMatch[1], 10), upper];
+      return [2, 0, upper];
+    };
+
+    const categories = Array.from(categoryCounts.entries())
+      .map(([value, count]) => ({ value, count }))
+      .sort((a, b) => {
+        const [ag, an, al] = parseCategoryOrder(a.value);
+        const [bg, bn, bl] = parseCategoryOrder(b.value);
+        if (ag !== bg) return ag - bg;
+        if (an !== bn) return an - bn;
+        return al.localeCompare(bl, 'pt-BR');
+      });
+
+    const clubs = Array.from(clubCounts.entries())
+      .map(([value, count]) => ({ value, count }))
+      .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value, 'pt-BR'));
+
+    return {
+      totalCount: rows.length,
+      femaleCount,
+      categories,
+      clubs,
+      hasAnyFilter: femaleCount > 0 || categories.length > 0 || clubs.length > 1,
+    };
+  }, [officialStandings]);
+
+  // Reset active category/club filter if no longer present in refreshed standings
+  useEffect(() => {
+    if (!officialStandings) return;
+    if (
+      standingsCategoryFilter === 'FEMALE' &&
+      standingsFilterOptions.femaleCount === 0
+    ) {
+      setStandingsCategoryFilter('ALL');
+    } else if (
+      standingsCategoryFilter !== 'ALL' &&
+      standingsCategoryFilter !== 'FEMALE' &&
+      !standingsFilterOptions.categories.some((c) => c.value === standingsCategoryFilter)
+    ) {
+      setStandingsCategoryFilter('ALL');
+    }
+    if (
+      standingsClubFilter !== 'ALL' &&
+      !standingsFilterOptions.clubs.some((c) => c.value === standingsClubFilter)
+    ) {
+      setStandingsClubFilter('ALL');
+    }
+  }, [officialStandings, standingsCategoryFilter, standingsClubFilter, standingsFilterOptions]);
+
+  const isStandingsCategoryOrClubFiltered =
+    !isTvMode && (standingsCategoryFilter !== 'ALL' || standingsClubFilter !== 'ALL');
+
   const filteredOfficialRows = useMemo(() => {
     const rows = officialStandings?.standings || [];
-    if (isTvMode) return rows;
+    if (isTvMode) {
+      return rows.map((row) => ({ row, displayRank: row.rank }));
+    }
+
+    // 1. Apply Category & Club/UF filters first and assign true category rank
+    const groupFiltered = rows
+      .filter((r) => {
+        if (standingsCategoryFilter === 'FEMALE') {
+          if (r.gender !== 'F') return false;
+        } else if (standingsCategoryFilter !== 'ALL') {
+          if ((r.category || '').trim() !== standingsCategoryFilter) return false;
+        }
+        if (standingsClubFilter !== 'ALL') {
+          if ((r.clubOrCity || '').trim() !== standingsClubFilter) return false;
+        }
+        return true;
+      })
+      .map((row, idx) => ({
+        row,
+        displayRank: isStandingsCategoryOrClubFiltered ? idx + 1 : row.rank,
+      }));
+
+    // 2. Apply Favorites & Text search while preserving each player's true category rank
     const term = normalizeSearchText(standingsSearch);
-    const filtered = rows.filter((r) => {
+    const filtered = groupFiltered.filter(({ row: r }) => {
       if (favoritesOnly && !isPlayerFavorite(r.name)) return false;
       if (!term) return true;
       return (
         normalizeSearchText(r.name).includes(term) ||
-        matchesFederationSearch(r.federation, term)
+        matchesFederationSearch(r.federation, term) ||
+        normalizeSearchText(r.category || '').includes(term) ||
+        normalizeSearchText(r.clubOrCity || '').includes(term)
       );
     });
+
     if (favoriteKeySet.size > 0) {
       return [...filtered].sort((a, b) => {
-        const aFav = isPlayerFavorite(a.name) ? 0 : 1;
-        const bFav = isPlayerFavorite(b.name) ? 0 : 1;
+        const aFav = isPlayerFavorite(a.row.name) ? 0 : 1;
+        const bFav = isPlayerFavorite(b.row.name) ? 0 : 1;
         if (aFav !== bFav) return aFav - bFav;
-        return a.rank - b.rank;
+        return a.displayRank - b.displayRank;
       });
     }
     return filtered;
-  }, [officialStandings, standingsSearch, isTvMode, favoritesOnly, favoriteKeySet.size, isPlayerFavorite]);
+  }, [
+    officialStandings,
+    standingsSearch,
+    standingsCategoryFilter,
+    standingsClubFilter,
+    isStandingsCategoryOrClubFiltered,
+    isTvMode,
+    favoritesOnly,
+    favoriteKeySet.size,
+    isPlayerFavorite,
+  ]);
 
   const activeStandingsTotal = filteredOfficialRows.length;
   const tvPageSize = 10;
@@ -1472,120 +1591,200 @@ export function ShowroomModal({
             <div className="space-y-4">
               {/* Official Standings Controls */}
               <div
-                className={`flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-4 rounded-xl border ${
+                className={`space-y-3 p-4 rounded-xl border ${
                   isTvMode
                     ? 'bg-slate-900/70 border-slate-800 text-slate-100'
                     : 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800'
                 }`}
               >
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border ${
-                      isTvMode
-                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                        : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900'
-                    }`}
-                  >
-                    <Globe className="w-3.5 h-3.5" />
-                    Oficial · Chess-Results
-                  </span>
-
-                  {activeChessResultsUrl && !isTvMode && (
-                    <button
-                      type="button"
-                      disabled={loadingOfficialStandings}
-                      onClick={() => void fetchOfficialStandings(true)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                        isTvMode
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                          : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900'
+                      }`}
                     >
-                      <RefreshCw
-                        className={`w-3 h-3 ${loadingOfficialStandings ? 'animate-spin' : ''}`}
-                      />
-                      Atualizar
-                    </button>
-                  )}
+                      <Globe className="w-3.5 h-3.5" />
+                      Oficial · Chess-Results
+                    </span>
+
+                    {activeChessResultsUrl && !isTvMode && (
+                      <button
+                        type="button"
+                        disabled={loadingOfficialStandings}
+                        onClick={() => void fetchOfficialStandings(true)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${loadingOfficialStandings ? 'animate-spin' : ''}`}
+                        />
+                        Atualizar
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isTvMode ? (
+                      <>
+                        {favoriteNames.length > 0 && (
+                          <button
+                            type="button"
+                            aria-pressed={favoritesOnly}
+                            onClick={() => setFavoritesOnly((prev) => !prev)}
+                            title="Mostrar apenas jogadores favoritados"
+                            className={`min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                              favoritesOnly
+                                ? 'bg-amber-500 text-slate-950 border-amber-500 font-semibold'
+                                : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <Star
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                favoritesOnly
+                                  ? 'fill-slate-950 text-slate-950'
+                                  : 'fill-amber-400 text-amber-500'
+                              }`}
+                            />
+                            <span>Favoritos ({standingsFavoritesCount || favoriteNames.length})</span>
+                          </button>
+                        )}
+                        {activeChessResultsUrl && standingsFilterOptions.clubs.length > 1 && (
+                          <select
+                            aria-label="Filtrar por clube ou estado"
+                            value={standingsClubFilter}
+                            onChange={(e) => setStandingsClubFilter(e.target.value)}
+                            className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 cursor-pointer"
+                          >
+                            <option value="ALL">Clube/UF: Todos</option>
+                            {standingsFilterOptions.clubs.map((club) => (
+                              <option key={club.value} value={club.value}>
+                                {club.value} ({club.count})
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        {activeChessResultsUrl && (
+                          <div className="relative w-full sm:w-56">
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={standingsSearch}
+                              onChange={(e) => setStandingsSearch(e.target.value)}
+                              placeholder="Filtrar jogador ou clube..."
+                              className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                            />
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      totalStandingsPages > 1 && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-mono text-slate-400">
+                            {standingsPaused ? 'Pausado' : 'Página a cada 7s'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setStandingsPaused((p) => !p)}
+                            aria-label={standingsPaused ? 'Retomar paginação' : 'Pausar paginação'}
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                          >
+                            {standingsPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStandingsPage(
+                                (prev) => (prev - 1 + totalStandingsPages) % totalStandingsPages,
+                              )
+                            }
+                            aria-label="Página anterior"
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                          <span className="font-mono text-xs tabular-nums text-slate-200 min-w-[44px] text-center">
+                            {safeStandingsPage + 1}/{totalStandingsPages}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStandingsPage((prev) => (prev + 1) % totalStandingsPages)
+                            }
+                            aria-label="Próxima página"
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {!isTvMode ? (
-                    <>
-                      {favoriteNames.length > 0 && (
+                {/* Category Filter Bar (auto-populated from Chess-Results Typ & sex columns) */}
+                {!isTvMode &&
+                  (standingsFilterOptions.femaleCount > 0 ||
+                    standingsFilterOptions.categories.length > 0) && (
+                    <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                      <button
+                        type="button"
+                        aria-pressed={standingsCategoryFilter === 'ALL'}
+                        onClick={() => setStandingsCategoryFilter('ALL')}
+                        className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          standingsCategoryFilter === 'ALL'
+                            ? 'bg-[#0F1E36] text-white border-[#0F1E36] dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 font-semibold'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span>Geral</span>
+                        <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                          {standingsFilterOptions.totalCount}
+                        </span>
+                      </button>
+
+                      {standingsFilterOptions.femaleCount > 0 && (
                         <button
                           type="button"
-                          aria-pressed={favoritesOnly}
-                          onClick={() => setFavoritesOnly((prev) => !prev)}
-                          title="Mostrar apenas jogadores favoritados"
-                          className={`min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
-                            favoritesOnly
-                              ? 'bg-amber-500 text-slate-950 border-amber-500 font-semibold'
-                              : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          aria-pressed={standingsCategoryFilter === 'FEMALE'}
+                          onClick={() => setStandingsCategoryFilter('FEMALE')}
+                          className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            standingsCategoryFilter === 'FEMALE'
+                              ? 'bg-[#0F1E36] text-white border-[#0F1E36] dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 font-semibold'
+                              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                           }`}
                         >
-                          <Star
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              favoritesOnly
-                                ? 'fill-slate-950 text-slate-950'
-                                : 'fill-amber-400 text-amber-500'
+                          <span>Feminino</span>
+                          <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                            {standingsFilterOptions.femaleCount}
+                          </span>
+                        </button>
+                      )}
+
+                      {standingsFilterOptions.categories.map((cat) => {
+                        const active = standingsCategoryFilter === cat.value;
+                        return (
+                          <button
+                            key={cat.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setStandingsCategoryFilter(cat.value)}
+                            className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              active
+                                ? 'bg-[#0F1E36] text-white border-[#0F1E36] dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 font-semibold'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                             }`}
-                          />
-                          <span>Favoritos ({standingsFavoritesCount || favoriteNames.length})</span>
-                        </button>
-                      )}
-                      {activeChessResultsUrl && (
-                        <div className="relative w-full sm:w-64">
-                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                          <input
-                            type="text"
-                            value={standingsSearch}
-                            onChange={(e) => setStandingsSearch(e.target.value)}
-                            placeholder="Filtrar jogador..."
-                            className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
-                          />
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    totalStandingsPages > 1 && (
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-mono text-slate-400">
-                          {standingsPaused ? 'Pausado' : 'Página a cada 7s'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setStandingsPaused((p) => !p)}
-                          aria-label={standingsPaused ? 'Retomar paginação' : 'Pausar paginação'}
-                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
-                        >
-                          {standingsPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setStandingsPage(
-                              (prev) => (prev - 1 + totalStandingsPages) % totalStandingsPages,
-                            )
-                          }
-                          aria-label="Página anterior"
-                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
-                        >
-                          <ChevronLeft className="w-4 h-4" />
-                        </button>
-                        <span className="font-mono text-xs tabular-nums text-slate-200 min-w-[44px] text-center">
-                          {safeStandingsPage + 1}/{totalStandingsPages}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setStandingsPage((prev) => (prev + 1) % totalStandingsPages)
-                          }
-                          aria-label="Próxima página"
-                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
-                        >
-                          <ChevronRight className="w-4 h-4" />
-                        </button>
-                      </div>
-                    )
+                          >
+                            <span>{cat.value}</span>
+                            <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                              {cat.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
-                </div>
               </div>
 
               {!activeChessResultsUrl ? (
@@ -1617,7 +1816,7 @@ export function ShowroomModal({
                     />
                   ))}
                 </div>
-              ) : officialStandingsError || !officialStandings || activeStandingsTotal === 0 ? (
+              ) : officialStandingsError || !officialStandings || officialStandings.standings.length === 0 ? (
                 <div
                   className={`py-14 px-6 text-center space-y-3 border border-dashed rounded-2xl ${
                     isTvMode ? 'border-slate-800' : 'border-slate-200 dark:border-slate-800'
@@ -1645,6 +1844,28 @@ export function ShowroomModal({
                     </button>
                   )}
                 </div>
+              ) : activeStandingsTotal === 0 ? (
+                <div className="py-12 px-6 text-center space-y-3 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+                  <Search className="w-7 h-7 text-slate-400 mx-auto" />
+                  <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Nenhum jogador encontrado com os filtros atuais
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+                    Tente combinar outra categoria, clube/UF ou limpar a busca para voltar à classificação geral.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStandingsCategoryFilter('ALL');
+                      setStandingsClubFilter('ALL');
+                      setStandingsSearch('');
+                      setFavoritesOnly(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0F1E36] text-white hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 cursor-pointer"
+                  >
+                    Limpar filtros
+                  </button>
+                </div>
               ) : (
                 <div
                   className={`rounded-2xl border overflow-hidden ${
@@ -1653,6 +1874,39 @@ export function ShowroomModal({
                       : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
                   }`}
                 >
+                  {isStandingsCategoryOrClubFiltered && (
+                    <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70 text-xs">
+                      <span className="font-medium text-slate-700 dark:text-slate-300">
+                        Ranking filtrado:{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">
+                          {[
+                            standingsCategoryFilter === 'FEMALE'
+                              ? 'Feminino'
+                              : standingsCategoryFilter !== 'ALL'
+                                ? standingsCategoryFilter
+                                : null,
+                            standingsClubFilter !== 'ALL' ? `Clube/UF ${standingsClubFilter}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </strong>{' '}
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          ({activeStandingsTotal}{' '}
+                          {activeStandingsTotal === 1 ? 'jogador' : 'jogadores'})
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStandingsCategoryFilter('ALL');
+                          setStandingsClubFilter('ALL');
+                        }}
+                        className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 underline underline-offset-2 cursor-pointer shrink-0"
+                      >
+                        Ver geral
+                      </button>
+                    </div>
+                  )}
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
@@ -1663,7 +1917,7 @@ export function ShowroomModal({
                               : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-500'
                           }`}
                         >
-                          <th className="py-3 px-4 w-16 text-center">Pos</th>
+                          <th className="py-3 px-4 w-20 text-center">Pos</th>
                           <th className="py-3 px-4">Jogador</th>
                           <th className="py-3 px-4 w-28 text-center">Pts</th>
                         </tr>
@@ -1681,13 +1935,13 @@ export function ShowroomModal({
                               (safeStandingsPage + 1) * tvPageSize,
                             )
                           : filteredOfficialRows
-                        ).map((row) => {
+                        ).map(({ row, displayRank }) => {
                           const podiumBadge =
-                            row.rank === 1
+                            displayRank === 1
                               ? 'bg-amber-400/20 text-amber-500 border-amber-400/50'
-                              : row.rank === 2
+                              : displayRank === 2
                                 ? 'bg-slate-300/25 text-slate-500 dark:text-slate-300 border-slate-400/50'
-                                : row.rank === 3
+                                : displayRank === 3
                                   ? 'bg-orange-400/20 text-orange-500 border-orange-400/50'
                                   : isTvMode
                                     ? 'bg-slate-800 text-slate-300 border-slate-700'
@@ -1707,11 +1961,18 @@ export function ShowroomModal({
                               }
                             >
                               <td className="py-3 px-4 text-center">
-                                <span
-                                  className={`inline-flex items-center justify-center min-w-[30px] h-7 px-1.5 rounded-md border font-mono font-bold text-xs tabular-nums ${podiumBadge}`}
-                                >
-                                  {row.rank}º
-                                </span>
+                                <div className="inline-flex flex-col items-center gap-0.5">
+                                  <span
+                                    className={`inline-flex items-center justify-center min-w-[30px] h-7 px-1.5 rounded-md border font-mono font-bold text-xs tabular-nums ${podiumBadge}`}
+                                  >
+                                    {displayRank}º
+                                  </span>
+                                  {isStandingsCategoryOrClubFiltered && (
+                                    <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500 tabular-nums leading-none">
+                                      #{row.rank} geral
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-3 px-4">
                                 <div className="flex items-center gap-2 flex-wrap">
@@ -1779,6 +2040,16 @@ export function ShowroomModal({
                                           : 'font-mono text-[11px] text-slate-500 dark:text-slate-400'
                                       }
                                     />
+                                  )}
+                                  {!isTvMode && row.category && (
+                                    <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                      {row.category}
+                                    </span>
+                                  )}
+                                  {!isTvMode && row.clubOrCity && (
+                                    <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
+                                      · {row.clubOrCity}
+                                    </span>
                                   )}
                                 </div>
                               </td>

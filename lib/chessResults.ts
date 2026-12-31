@@ -78,6 +78,9 @@ export interface ImportedStandingRow {
   rating: number;
   points: string;
   pointsNum: number;
+  category?: string;
+  gender?: string;
+  clubOrCity?: string;
   tiebreaks: ImportedStandingTiebreak[];
 }
 
@@ -802,10 +805,32 @@ function extractStandingsFromPage($: cheerio.CheerioAPI): {
   );
   const idxFed = headersLower.findIndex((h) => h === 'fed' || h === 'land');
   const idxRtg = headersLower.findIndex(
-    (h) => h === 'rtg' || h === 'rtgi' || h === 'elo' || h === 'fide rtg',
+    (h) => h === 'rtg' || h === 'rtgi' || h === 'eloi' || h === 'elo' || h === 'fide rtg',
   );
   const idxPts = headersLower.findIndex(
     (h) => h === 'pts.' || h === 'pts' || h === 'pt.' || h === 'pkt' || h === 'pontos' || h === 'p.',
+  );
+  const idxTyp = headersLower.findIndex(
+    (h) =>
+      h === 'typ' ||
+      h === 'cat' ||
+      h === 'cat.' ||
+      h === 'categoria' ||
+      h === 'kategorie' ||
+      h === 'gr',
+  );
+  const idxSex = headersLower.findIndex(
+    (h) => h === 'sex' || h === 'sexo' || h === 'geschlecht' || h === 'f/m',
+  );
+  const idxClub = headersLower.findIndex(
+    (h) =>
+      h === 'club/city' ||
+      h === 'clube/cidade' ||
+      h === 'verein/ort' ||
+      h === 'club' ||
+      h === 'clube' ||
+      h === 'city' ||
+      h === 'cidade',
   );
 
   if (idxName < 0 || idxPts < 0) {
@@ -851,6 +876,10 @@ function extractStandingsFromPage($: cheerio.CheerioAPI): {
     const rawPts = cols[idxPts] || '0';
     const points = rawPts.replace(/0\.5/g, '½').replace(/,5/g, ',5').slice(0, 16);
     const pointsNum = parsePointsNumber(rawPts);
+    const category = idxTyp >= 0 ? (cols[idxTyp] || '').slice(0, 24) : '';
+    const rawSex = idxSex >= 0 ? (cols[idxSex] || '').trim() : '';
+    const gender = /^(w|f|fem|female|feminino)$/i.test(rawSex) ? 'F' : '';
+    const clubOrCity = idxClub >= 0 ? (cols[idxClub] || '').slice(0, 60) : '';
 
     const tiebreaks: ImportedStandingTiebreak[] = tiebreakIndices.map(({ index, label }) => ({
       label,
@@ -866,6 +895,9 @@ function extractStandingsFromPage($: cheerio.CheerioAPI): {
       rating,
       points,
       pointsNum,
+      ...(category ? { category } : {}),
+      ...(gender ? { gender } : {}),
+      ...(clubOrCity ? { clubOrCity } : {}),
       tiebreaks,
     });
   });

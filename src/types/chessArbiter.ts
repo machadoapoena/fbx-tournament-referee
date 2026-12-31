@@ -157,6 +157,9 @@ export interface ImportedStandingRow {
   rating: number;
   points: string;
   pointsNum: number;
+  category?: string;
+  gender?: string;
+  clubOrCity?: string;
   tiebreaks: ImportedStandingTiebreak[];
 }
 
