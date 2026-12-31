@@ -7,6 +7,7 @@ import {
   getHealthPayload,
   handleChessResultsImport,
   handleChessResultsPairings,
+  handleChessResultsPlayerCard,
   handleChessResultsStandings,
   parseJsonBody,
 } from './lib/chessResults.ts';
@@ -21,6 +22,8 @@ export type {
   ImportedStandingTiebreak,
   ImportedStandingRow,
   ImportedStandingsData,
+  ImportedPlayerCardRound,
+  ImportedPlayerCardData,
 } from './lib/chessResults.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -50,11 +53,18 @@ async function startServer() {
     res.status(result.status).json(result.body);
   });
 
+  app.post('/api/chess-results/player', async (req, res) => {
+    const result = await handleChessResultsPlayerCard(parseJsonBody(req.body));
+    res.status(result.status).json(result.body);
+  });
+
   app.get('/api/showroom', async (req, res) => {
     const result = await handleShowroomRequest({
       type: req.query.type,
       tournamentId: req.query.tournamentId,
       roundNumber: req.query.roundNumber,
+      playerName: req.query.playerName,
+      startNumber: req.query.startNumber,
       forceRefresh: req.query.forceRefresh,
     });
     res.setHeader('Cache-Control', result.cacheControl);

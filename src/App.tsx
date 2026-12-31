@@ -16,7 +16,11 @@ import { isMatchAssignedToUid } from './lib/arbiterAssignments';
 import { db } from './lib/firebase';
 import { isNonPlayableMatch } from './lib/matchOutcomes';
 import { lazyWithRetry } from './lib/pwaRecovery';
-import { clearShowroomUrlParam, getInitialShowroomTournamentId } from './lib/showroomUrl';
+import {
+  clearShowroomUrlParam,
+  getInitialShowroomConfig,
+  type ShowroomUrlConfig,
+} from './lib/showroomUrl';
 import type { MatchRecord } from './types/chessArbiter';
 
 const ArbiterBoardsView = lazyWithRetry(() =>
@@ -64,11 +68,11 @@ function ChessArbiterContent() {
   const [activeTournamentId, setActiveTournamentId] = useState('');
   const [waitingBadgeCount, setWaitingBadgeCount] = useState(0);
   const [rejectedBadgeCount, setRejectedBadgeCount] = useState(0);
-  const [directShowroomId, setDirectShowroomId] = useState<string>(() =>
-    getInitialShowroomTournamentId(),
+  const [directShowroomConfig, setDirectShowroomConfig] = useState<ShowroomUrlConfig>(() =>
+    getInitialShowroomConfig(),
   );
   const [directShowroomOpen, setDirectShowroomOpen] = useState<boolean>(() =>
-    Boolean(getInitialShowroomTournamentId()),
+    Boolean(getInitialShowroomConfig().tournamentId),
   );
 
   useEffect(() => {
@@ -262,11 +266,13 @@ function ChessArbiterContent() {
             open={directShowroomOpen}
             onClose={() => {
               setDirectShowroomOpen(false);
-              setDirectShowroomId('');
+              setDirectShowroomConfig({ tournamentId: '' });
               clearShowroomUrlParam();
             }}
             allowSelection
-            initialTournamentId={directShowroomId || undefined}
+            initialTournamentId={directShowroomConfig.tournamentId || undefined}
+            initialRoundNumber={directShowroomConfig.roundNumber}
+            initialTab={directShowroomConfig.tab}
           />
         </Suspense>
       )}

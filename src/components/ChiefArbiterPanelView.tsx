@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   doc,
@@ -32,6 +32,7 @@ import {
   MonitorPlay,
   Printer,
   QrCode,
+  RefreshCw,
   Search,
   Users,
   X,
@@ -46,6 +47,7 @@ import {
   getPlayerOutcomes,
   hasChessResultsDivergence,
   isNonPlayableMatch,
+  normalizeResultKey,
 } from '../lib/matchOutcomes';
 import { exportMatchSlipsPdf, exportPairingsWallSheetPdf } from '../lib/printPdf';
 import { lazyWithRetry } from '../lib/pwaRecovery';
@@ -54,6 +56,8 @@ import {
   PRIMARY_RESULT_OPTIONS,
   ROUND_STATUS_LABELS,
   SPECIAL_RESULT_OPTIONS,
+  type ImportedPairing,
+  type ImportedPairingsResponse,
   type MatchRecord,
   type MatchStatus,
   type RoundRecord,
@@ -202,6 +206,12 @@ export function ChiefArbiterPanelView({
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [crCompareOpen, setCrCompareOpen] = useState(false);
   const [finalizeModalOpen, setFinalizeModalOpen] = useState(false);
+  const [finalizeCrStatus, setFinalizeCrStatus] = useState<'idle' | 'loading' | 'done' | 'error'>(
+    'idle',
+  );
+  const [finalizeCrError, setFinalizeCrError] = useState<string | null>(null);
+  const [finalizeCrPairings, setFinalizeCrPairings] = useState<ImportedPairing[]>([]);
+  const [finalizeCrCheckedAt, setFinalizeCrCheckedAt] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [detailMatchId, setDetailMatchId] = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<MatchRecord | null>(null);
@@ -307,6 +317,119 @@ export function ChiefArbiterPanelView({
     () => tournaments.find((t) => t.id === selectedTournamentId) || null,
     [tournaments, selectedTournamentId],
   );
+
+  const runFinalizeCrCheck = useCallback(
+    async (signal?: AbortSignal) => {
+      const crUrl = selectedTournament?.chessResultsUrl?.trim();
+      if (!crUrl) {
+        setFinalizeCrStatus('idle');
+        setFinalizeCrPairings([]);
+        setFinalizeCrError(null);
+        setFinalizeCrCheckedAt(null);
+        return;
+      }
+      setFinalizeCrStatus('loading');
+      setFinalizeCrError(null);
+      try {
+        const res = await fetch('/api/chess-results/pairings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({
+            url: crUrl,
+            roundNumber: selectedRound,
+            forceRefresh: true,
+          }),
+        });
+        const data = (await res.json()) as Partial<ImportedPairingsResponse> & { error?: string };
+        if (!res.ok || !Array.isArray(data.pairings)) {
+          throw new Error(
+            data.error || 'Não foi possível consultar os resultados desta rodada no Chess-Results.',
+          );
+        }
+        if (signal?.aborted) return;
+        setFinalizeCrPairings(data.pairings);
+        setFinalizeCrCheckedAt(data.fetchedAt || new Date().toISOString());
+        setFinalizeCrStatus('done');
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (signal?.aborted) return;
+        setFinalizeCrPairings([]);
+        setFinalizeCrError(
+          err instanceof Error
+            ? err.message
+            : 'Falha ao consultar o Chess-Results antes da finalização.',
+        );
+        setFinalizeCrStatus('error');
+      }
+    },
+    [selectedTournament?.chessResultsUrl, selectedRound],
+  );
+
+  useEffect(() => {
+    if (!finalizeModalOpen) {
+      setFinalizeCrStatus('idle');
+      setFinalizeCrPairings([]);
+      setFinalizeCrError(null);
+      setFinalizeCrCheckedAt(null);
+      return;
+    }
+    if (!selectedTournament?.chessResultsUrl?.trim()) {
+      setFinalizeCrStatus('idle');
+      return;
+    }
+    const controller = new AbortController();
+    void runFinalizeCrCheck(controller.signal);
+    return () => controller.abort();
+  }, [finalizeModalOpen, selectedTournament?.chessResultsUrl, runFinalizeCrCheck]);
+
+  const finalizeCrSummary = useMemo(() => {
+    const pairingsByBoard = new Map<number, ImportedPairing>();
+    for (const p of finalizeCrPairings) {
+      pairingsByBoard.set(p.boardNumber, p);
+    }
+
+    const playable = matches
+      .filter((m) => !isNonPlayableMatch(m))
+      .slice()
+      .sort((a, b) => a.boardNumber - b.boardNumber);
+
+    const divergentBoards: number[] = [];
+    const approvedBlankCrBoards: number[] = [];
+    const onlyCrBoards: number[] = [];
+    let matchedCount = 0;
+
+    for (const match of playable) {
+      const pairing = pairingsByBoard.get(match.boardNumber) || null;
+      const appKey = normalizeResultKey((match.submittedResult || '').trim());
+      const crKey = normalizeResultKey((pairing?.chessResultsResult || '').trim());
+
+      if (appKey !== null && crKey !== null) {
+        if (appKey === crKey) matchedCount += 1;
+        else divergentBoards.push(match.boardNumber);
+      } else if (appKey !== null && crKey === null) {
+        if (match.status === 'APROVADO') {
+          approvedBlankCrBoards.push(match.boardNumber);
+        }
+      } else if (appKey === null && crKey !== null) {
+        onlyCrBoards.push(match.boardNumber);
+      }
+    }
+
+    const hasIssues =
+      divergentBoards.length > 0 ||
+      approvedBlankCrBoards.length > 0 ||
+      onlyCrBoards.length > 0;
+
+    return {
+      total: playable.length,
+      matchedCount,
+      divergentBoards,
+      approvedBlankCrBoards,
+      onlyCrBoards,
+      hasIssues,
+    };
+  }, [matches, finalizeCrPairings]);
 
   useEffect(() => {
     if (!authReady || !user || !canVerify) {
@@ -3020,6 +3143,7 @@ export function ChiefArbiterPanelView({
             open={qrModalOpen}
             onClose={() => setQrModalOpen(false)}
             tournament={selectedTournament}
+            currentRound={selectedRound}
           />
         </Suspense>
       )}
@@ -3062,8 +3186,8 @@ export function ChiefArbiterPanelView({
           aria-labelledby="finalize-checklist-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
         >
-          <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden">
-            <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+          <div className="max-w-md w-full max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden">
+            <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
               <div className="min-w-0">
                 <h3
                   id="finalize-checklist-title"
@@ -3086,7 +3210,7 @@ export function ChiefArbiterPanelView({
               </button>
             </div>
 
-            <div className="divide-y divide-slate-200 dark:divide-slate-800 px-5">
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 px-5">
               {/* Approved summary */}
               <div className="py-3.5 flex items-start gap-3">
                 {finalizeChecklist.unresolvedCount === 0 ? (
@@ -3191,6 +3315,166 @@ export function ChiefArbiterPanelView({
                 </div>
               )}
 
+              {/* Preventive Chess-Results verification */}
+              {selectedTournament?.chessResultsUrl && (
+                <div className="py-3.5">
+                  {finalizeCrStatus === 'loading' ? (
+                    <div className="flex items-start gap-3">
+                      <RefreshCw className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5 animate-spin" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                          Conferindo resultados no Chess-Results...
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          Verificando divergências e resultados pendentes de publicação antes de finalizar.
+                        </p>
+                      </div>
+                    </div>
+                  ) : finalizeCrStatus === 'error' ? (
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                            Não foi possível conferir o Chess-Results
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            {finalizeCrError || 'Falha temporária de comunicação.'}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void runFinalizeCrCheck()}
+                        className="min-h-[34px] px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer shrink-0"
+                      >
+                        Tentar
+                      </button>
+                    </div>
+                  ) : finalizeCrStatus === 'done' && !finalizeCrSummary.hasIssues ? (
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-slate-900 dark:text-slate-100 tabular-nums">
+                            Chess-Results alinhado ({finalizeCrSummary.matchedCount}/{finalizeCrSummary.total})
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            Nenhuma divergência ou mesa aprovada em branco no Chess-Results
+                            {finalizeCrCheckedAt
+                              ? ` · ${new Date(finalizeCrCheckedAt).toLocaleTimeString('pt-BR', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}`
+                              : ''}.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void runFinalizeCrCheck()}
+                        title="Reverificar no Chess-Results"
+                        aria-label="Reverificar no Chess-Results"
+                        className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : finalizeCrStatus === 'done' ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <AlertTriangle
+                            className={`w-4 h-4 shrink-0 mt-0.5 ${
+                              finalizeCrSummary.divergentBoards.length > 0
+                                ? 'text-red-600 dark:text-red-400'
+                                : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          />
+                          <div className="min-w-0 space-y-1">
+                            <p
+                              className={`text-xs font-semibold ${
+                                finalizeCrSummary.divergentBoards.length > 0
+                                  ? 'text-red-700 dark:text-red-400'
+                                  : 'text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              Pendências encontradas no Chess-Results
+                            </p>
+                            {finalizeCrSummary.divergentBoards.length > 0 && (
+                              <p className="text-xs text-red-700 dark:text-red-400">
+                                <span className="font-medium tabular-nums">
+                                  {finalizeCrSummary.divergentBoards.length} divergência(s) de placar:
+                                </span>{' '}
+                                <span className="font-mono">
+                                  Mesas{' '}
+                                  {finalizeCrSummary.divergentBoards
+                                    .slice(0, 6)
+                                    .map((b) => String(b).padStart(2, '0'))
+                                    .join(', ')}
+                                  {finalizeCrSummary.divergentBoards.length > 6 ? '…' : ''}
+                                </span>
+                              </p>
+                            )}
+                            {finalizeCrSummary.approvedBlankCrBoards.length > 0 && (
+                              <p className="text-xs text-amber-700 dark:text-amber-400">
+                                <span className="font-medium tabular-nums">
+                                  {finalizeCrSummary.approvedBlankCrBoards.length} aprovada(s) em branco no CR:
+                                </span>{' '}
+                                <span className="font-mono">
+                                  Mesas{' '}
+                                  {finalizeCrSummary.approvedBlankCrBoards
+                                    .slice(0, 6)
+                                    .map((b) => String(b).padStart(2, '0'))
+                                    .join(', ')}
+                                  {finalizeCrSummary.approvedBlankCrBoards.length > 6 ? '…' : ''}
+                                </span>
+                              </p>
+                            )}
+                            {finalizeCrSummary.onlyCrBoards.length > 0 && (
+                              <p className="text-xs text-sky-700 dark:text-sky-400">
+                                <span className="font-medium tabular-nums">
+                                  {finalizeCrSummary.onlyCrBoards.length} publicada(s) só no CR:
+                                </span>{' '}
+                                <span className="font-mono">
+                                  Mesas{' '}
+                                  {finalizeCrSummary.onlyCrBoards
+                                    .slice(0, 6)
+                                    .map((b) => String(b).padStart(2, '0'))
+                                    .join(', ')}
+                                  {finalizeCrSummary.onlyCrBoards.length > 6 ? '…' : ''}
+                                </span>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-end gap-2 pl-7">
+                        <button
+                          type="button"
+                          onClick={() => void runFinalizeCrCheck()}
+                          className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Reverificar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFinalizeModalOpen(false);
+                            setCrCompareOpen(true);
+                          }}
+                          className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-slate-900 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg cursor-pointer"
+                        >
+                          <GitCompareArrows className="w-3.5 h-3.5" />
+                          <span>Conferir CR</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
               {/* Incidents summary */}
               <div className="py-3.5 flex items-start gap-3">
                 <AlertCircle
@@ -3220,35 +3504,51 @@ export function ChiefArbiterPanelView({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40">
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={() => setFinalizeModalOpen(false)}
-                className="min-h-[40px] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={() => void handleFinalizeRound()}
-                className={`min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
-                  finalizeChecklist.unresolvedCount > 0
-                    ? 'bg-amber-600 hover:bg-amber-700 text-white'
-                    : 'bg-[#0F1E36] hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 text-white'
-                }`}
-              >
-                <Flag className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {busyAction
-                    ? 'Finalizando...'
-                    : finalizeChecklist.unresolvedCount > 0
-                      ? 'Finalizar mesmo assim'
-                      : 'Confirmar finalização'}
-                </span>
-              </button>
-            </div>
+            {(() => {
+              const hasCrDivergence =
+                finalizeCrStatus === 'done' && finalizeCrSummary.divergentBoards.length > 0;
+              const hasAnyWarning =
+                finalizeChecklist.unresolvedCount > 0 ||
+                (finalizeCrStatus === 'done' && finalizeCrSummary.hasIssues) ||
+                finalizeCrStatus === 'error';
+              const isCheckingCr = finalizeCrStatus === 'loading';
+
+              return (
+                <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40">
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => setFinalizeModalOpen(false)}
+                    className="min-h-[40px] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyAction || isCheckingCr}
+                    onClick={() => void handleFinalizeRound()}
+                    className={`min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                      hasCrDivergence
+                        ? 'bg-red-600 hover:bg-red-700 text-white'
+                        : hasAnyWarning
+                          ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                          : 'bg-[#0F1E36] hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 text-white'
+                    }`}
+                  >
+                    <Flag className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {busyAction
+                        ? 'Finalizando...'
+                        : isCheckingCr
+                          ? 'Verificando CR...'
+                          : hasAnyWarning
+                            ? 'Finalizar mesmo assim'
+                            : 'Confirmar finalização'}
+                    </span>
+                  </button>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

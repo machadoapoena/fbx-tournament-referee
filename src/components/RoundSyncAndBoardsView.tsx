@@ -379,8 +379,18 @@ export function RoundSyncAndBoardsView() {
           pairing.blackName,
         );
 
+        const resolvedWhiteStartNumber = Math.round(
+          pairing.whiteStartNumber || whitePlayer?.startNumber || 0,
+        );
+        const resolvedBlackStartNumber = Math.round(
+          pairing.blackStartNumber || blackPlayer?.startNumber || 0,
+        );
+
         const whiteFields = {
           ...(whitePlayer?.id ? { whitePlayerId: whitePlayer.id } : {}),
+          ...(resolvedWhiteStartNumber >= 1 && resolvedWhiteStartNumber <= 5000
+            ? { whiteStartNumber: resolvedWhiteStartNumber }
+            : {}),
           whitePlayerName: pairing.whiteName.slice(0, 160),
           ...(pairing.whiteTitle || whitePlayer?.title
             ? { whiteTitle: (pairing.whiteTitle || whitePlayer?.title || '').slice(0, 16) }
@@ -394,6 +404,9 @@ export function RoundSyncAndBoardsView() {
 
         const blackFields = {
           ...(blackPlayer?.id ? { blackPlayerId: blackPlayer.id } : {}),
+          ...(resolvedBlackStartNumber >= 1 && resolvedBlackStartNumber <= 5000
+            ? { blackStartNumber: resolvedBlackStartNumber }
+            : {}),
           blackPlayerName: pairing.blackName.slice(0, 160),
           ...(pairing.blackTitle || blackPlayer?.title
             ? { blackTitle: (pairing.blackTitle || blackPlayer?.title || '').slice(0, 16) }
@@ -440,10 +453,13 @@ export function RoundSyncAndBoardsView() {
         const federationChanged =
           (existing.whiteFederation || '') !== (whiteFields.whiteFederation || '') ||
           (existing.blackFederation || '') !== (blackFields.blackFederation || '');
+        const startNumberChanged =
+          (existing.whiteStartNumber || 0) !== (whiteFields.whiteStartNumber || 0) ||
+          (existing.blackStartNumber || 0) !== (blackFields.blackStartNumber || 0);
         const publishedResultChanged =
           (existing.chessResultsResult || '') !== (pairing.chessResultsResult || '');
 
-        if (!pairingChanged && !publishedResultChanged && !federationChanged) {
+        if (!pairingChanged && !publishedResultChanged && !federationChanged && !startNumberChanged) {
           ignored += 1;
           continue;
         }

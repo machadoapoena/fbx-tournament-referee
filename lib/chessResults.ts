@@ -92,6 +92,46 @@ export interface ImportedStandingsData {
   fetchedAt: string;
 }
 
+export interface ImportedPlayerCardRound {
+  roundNumber: number;
+  boardNumber: number;
+  opponentStartNumber: number;
+  opponentTitle: string;
+  opponentName: string;
+  opponentRating: number;
+  opponentNationalRating: number;
+  opponentFederation: string;
+  opponentClub: string;
+  opponentPoints: string;
+  color: 'white' | 'black' | null;
+  result: string;
+  pgnUrl?: string;
+}
+
+export interface ImportedPlayerCardData {
+  startNumber: number;
+  name: string;
+  title: string;
+  rank: number;
+  points: string;
+  ratingInternational: number;
+  ratingNational: number;
+  performanceRating: number;
+  fideRatingDelta: number | null;
+  fideRatingDeltaText: string;
+  nationalRatingDelta: number | null;
+  nationalRatingDeltaText: string;
+  federation: string;
+  clubOrCity: string;
+  fideId: string;
+  identNumber: string;
+  yearOfBirth: string;
+  chessResultsUrl: string;
+  rounds: ImportedPlayerCardRound[];
+  cached: boolean;
+  fetchedAt: string;
+}
+
 export interface ApiHandlerResult<T = unknown> {
   status: number;
   body: T;
@@ -100,9 +140,107 @@ export interface ApiHandlerResult<T = unknown> {
 const importCache = new Map<string, { expiresAt: number; data: Omit<ImportedTournamentData, 'cached'> }>();
 const pairingsCache = new Map<string, { expiresAt: number; data: Omit<ImportedPairingsData, 'cached'> }>();
 const standingsCache = new Map<string, { expiresAt: number; data: Omit<ImportedStandingsData, 'cached'> }>();
+const playerCardCache = new Map<
+  string,
+  { expiresAt: number; data: Omit<ImportedPlayerCardData, 'cached'> }
+>();
 
 function normalizeSpaces(value: string): string {
   return value.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function normalizeNameKey(value: string): string {
+  return normalizeSpaces(value)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function isBotNoticeHeading(text: string): boolean {
+  return /reduce the server load|search engines|older than 5 days/i.test(text);
+}
+
+function extractSectionHeading($: cheerio.CheerioAPI): string {
+  const h3 = normalizeSpaces($('h3').first().text());
+  if (h3 && !isBotNoticeHeading(h3)) return h3;
+  const secondH2 = normalizeSpaces($('h2').eq(1).text());
+  if (secondH2 && !isBotNoticeHeading(secondH2)) return secondH2;
+  return '';
+}
+
+async function resolveTournamentStartNumbers(
+  canonicalUrl: string,
+  fetchUrl: string,
+): Promise<Map<string, Array<{ startNumber: number; rating: number }>>> {
+  const lookup = new Map<string, Array<{ startNumber: number; rating: number }>>();
+  const addPlayers = (players: ImportedPlayer[]) => {
+    for (const p of players) {
+      if (!p.startNumber || !p.name) continue;
+      const key = normalizeNameKey(p.name);
+      if (!key) continue;
+      const list = lookup.get(key) ?? [];
+      list.push({ startNumber: p.startNumber, rating: p.rating || p.nationalRating || 0 });
+      lookup.set(key, list);
+    }
+  };
+
+  const cached = importCache.get(canonicalUrl);
+  if (cached && cached.expiresAt > Date.now()) {
+    addPlayers(cached.data.players);
+    return lookup;
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(fetchUrl, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; ChessArbiter/1.0)',
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+      },
+    });
+    if (!response.ok) return lookup;
+    const html = await response.text();
+    const parsed = parseChessResultsHtml(html, canonicalUrl, new URL(fetchUrl).origin);
+    if (importCache.size >= 30) {
+      const oldestKey = importCache.keys().next().value;
+      if (oldestKey) importCache.delete(oldestKey);
+    }
+    importCache.set(canonicalUrl, {
+      expiresAt: Date.now() + CACHE_TTL_MS,
+      data: parsed,
+    });
+    addPlayers(parsed.players);
+  } catch {
+    // Non-fatal: return empty lookup so callers still return pairings/standings
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  return lookup;
+}
+
+function matchStartNumberFromLookup(
+  lookup: Map<string, Array<{ startNumber: number; rating: number }>>,
+  playerName: string,
+  rating: number,
+): number {
+  const key = normalizeNameKey(playerName);
+  if (!key || key === 'bye') return 0;
+  const candidates = lookup.get(key);
+  if (!candidates || candidates.length === 0) return 0;
+  if (candidates.length === 1) return candidates[0].startNumber;
+  if (rating > 0) {
+    const exactRtg = candidates.find((c) => c.rating === rating);
+    if (exactRtg) return exactRtg.startNumber;
+  }
+  return 0;
 }
 
 function parseChessResultsDateRange(raw: string): { startDate: string; endDate: string } {
@@ -476,7 +614,7 @@ export async function handleChessResultsPairings(body: Record<string, unknown>):
     }
 
     const rounds = extractRoundLinks($, parsedOrigin);
-    const roundInfo = normalizeSpaces($('h3').first().text());
+    const roundInfo = extractSectionHeading($);
     const mainTable = $('table.CRs1').first();
 
     const pairings: ImportedPairingRow[] = [];
@@ -488,6 +626,9 @@ export async function handleChessResultsPairings(body: Record<string, unknown>):
         .map((_, cell) => normalizeSpaces($(cell).text()).toLowerCase())
         .get();
 
+      const isSnoHeader = (h: string) =>
+        h === 'no.' || h === 'sno' || h === 'nr' || h === 'snr' || h === 'stnr';
+
       const idxBoard = headers.findIndex((h) => h === 'bo.' || h === 'br.' || h === 'mesa' || h === 'board');
       const idxWhite = headers.findIndex((h) => h === 'white' || h === 'brancas' || h === 'weiß');
       const idxBlack = headers.findIndex((h) => h === 'black' || h === 'negras' || h === 'pretas' || h === 'schwarz');
@@ -497,6 +638,11 @@ export async function handleChessResultsPairings(body: Record<string, unknown>):
       const idxBlackTitle = idxBlack > 0 && headers[idxBlack - 1] === '' ? idxBlack - 1 : -1;
       const idxWhiteRtg = idxWhite >= 0 && headers[idxWhite + 1]?.includes('rtg') ? idxWhite + 1 : -1;
       const idxBlackRtg = idxBlack >= 0 && headers[idxBlack + 1]?.includes('rtg') ? idxBlack + 1 : -1;
+
+      const idxWhiteSno = headers.findIndex((h, i) => isSnoHeader(h) && idxWhite >= 0 && i < idxWhite);
+      const idxBlackSno = headers.findIndex(
+        (h, i) => isSnoHeader(h) && idxResult >= 0 && i > idxResult && i !== idxWhiteSno,
+      );
 
       const cleanPlayerName = (rawName: string) =>
         normalizeSpaces(rawName.replace(/\s*\*\)\s*$/, '').replace(/\s*\([^)]*bye[^)]*\)/i, ''));
@@ -525,8 +671,10 @@ export async function handleChessResultsPairings(body: Record<string, unknown>):
         const whiteName = cleanPlayerName(rawWhite || 'BYE').slice(0, 160);
         const blackName = cleanPlayerName(rawBlack || 'BYE').slice(0, 160);
 
-        const whiteStartNumber = extractSnr(tr, idxWhite);
-        const blackStartNumber = extractSnr(tr, idxBlack);
+        const whiteStartNumber =
+          extractSnr(tr, idxWhite) || (idxWhiteSno >= 0 ? parseInteger(cols[idxWhiteSno] || '') : 0);
+        const blackStartNumber =
+          extractSnr(tr, idxBlack) || (idxBlackSno >= 0 ? parseInteger(cols[idxBlackSno] || '') : 0);
 
         const whiteTitle = idxWhiteTitle >= 0 ? (cols[idxWhiteTitle] || '').slice(0, 16) : '';
         const blackTitle = idxBlackTitle >= 0 ? (cols[idxBlackTitle] || '').slice(0, 16) : '';
@@ -550,6 +698,28 @@ export async function handleChessResultsPairings(body: Record<string, unknown>):
           chessResultsResult,
         });
       });
+    }
+
+    const needsSnoEnrichment = pairings.some(
+      (p) =>
+        (p.whiteStartNumber === 0 && normalizeNameKey(p.whiteName) !== 'bye') ||
+        (p.blackStartNumber === 0 && normalizeNameKey(p.blackName) !== 'bye'),
+    );
+    if (needsSnoEnrichment) {
+      const startNumberLookup = await resolveTournamentStartNumbers(
+        normalized.canonicalUrl,
+        normalized.fetchUrl,
+      );
+      if (startNumberLookup.size > 0) {
+        for (const p of pairings) {
+          if (p.whiteStartNumber === 0) {
+            p.whiteStartNumber = matchStartNumberFromLookup(startNumberLookup, p.whiteName, p.whiteRating);
+          }
+          if (p.blackStartNumber === 0) {
+            p.blackStartNumber = matchStartNumberFromLookup(startNumberLookup, p.blackName, p.blackRating);
+          }
+        }
+      }
     }
 
     const payload: Omit<ImportedPairingsData, 'cached'> = {
@@ -603,7 +773,7 @@ function extractStandingsFromPage($: cheerio.CheerioAPI): {
   standings: ImportedStandingRow[];
 } {
   const tournamentTitle = normalizeSpaces($('h2').first().text());
-  const heading = normalizeSpaces($('h3').first().text());
+  const heading = extractSectionHeading($);
   const mainTable = $('table.CRs1').first();
 
   if (mainTable.length === 0) {
@@ -654,6 +824,13 @@ function extractStandingsFromPage($: cheerio.CheerioAPI): {
 
   const standings: ImportedStandingRow[] = [];
 
+  const extractSnrFromCell = (tr: Parameters<typeof $>[0], colIdx: number): number => {
+    if (colIdx < 0) return 0;
+    const href = $(tr).children('td, th').eq(colIdx).find('a[href*="snr="]').attr('href') || '';
+    const match = href.match(/snr=(\d+)/i);
+    return match ? parseInt(match[1], 10) || 0 : 0;
+  };
+
   rows.slice(1).each((rowIndex, tr) => {
     const cols = $(tr)
       .children('td, th')
@@ -665,7 +842,9 @@ function extractStandingsFromPage($: cheerio.CheerioAPI): {
     if (!name) return;
 
     const rank = idxRank >= 0 ? parseInteger(cols[idxRank] || '') || rowIndex + 1 : rowIndex + 1;
-    const startNumber = idxSno >= 0 ? parseInteger(cols[idxSno] || '') : 0;
+    const startNumber =
+      (idxSno >= 0 ? parseInteger(cols[idxSno] || '') : 0) ||
+      extractSnrFromCell(tr, idxName);
     const title = idxTitle >= 0 ? (cols[idxTitle] || '').slice(0, 16) : '';
     const federation = idxFed >= 0 ? (cols[idxFed] || '').slice(0, 10) : '';
     const rating = idxRtg >= 0 ? Math.min(4000, parseInteger(cols[idxRtg] || '')) : 0;
@@ -764,11 +943,31 @@ export async function handleChessResultsStandings(body: Record<string, unknown>)
   };
 
   try {
-    let result = await fetchStandingsPage('4', roundTarget);
+    // Prefer art=1 (official Ranking after round N -> includes SNo, Rating, Fed, Pts, Tiebreaks)
+    let result = await fetchStandingsPage('1', roundTarget);
 
-    // If roundTarget standings aren't published yet (e.g., round in progress), fallback to current overview art=1
+    // Fallback to current/final overview art=1 (also includes SNo and Rating) when round N isn't published or archived rd=N is gated
     if (result.standings.length === 0) {
       result = await fetchStandingsPage('1');
+    }
+
+    // Last-resort fallback to crosstable art=4 if art=1 is unavailable
+    if (result.standings.length === 0) {
+      result = await fetchStandingsPage('4', roundTarget);
+    }
+
+    if (result.standings.some((row) => row.startNumber === 0)) {
+      const startNumberLookup = await resolveTournamentStartNumbers(
+        normalized.canonicalUrl,
+        normalized.fetchUrl,
+      );
+      if (startNumberLookup.size > 0) {
+        for (const row of result.standings) {
+          if (row.startNumber === 0) {
+            row.startNumber = matchStartNumberFromLookup(startNumberLookup, row.name, row.rating);
+          }
+        }
+      }
     }
 
     if (!result.tournamentTitle || /not found|ungültig|error/i.test(result.tournamentTitle)) {
@@ -812,5 +1011,345 @@ export async function handleChessResultsStandings(body: Record<string, unknown>)
             : 'Falha de comunicação com o Chess-Results.',
       },
     };
+  }
+}
+
+function parseSignedDecimal(raw: string): number | null {
+  const cleaned = normalizeSpaces(raw).replace(/,/g, '.').replace(/[^\d.+-]/g, '');
+  if (!cleaned || cleaned === '+' || cleaned === '-') return null;
+  const val = parseFloat(cleaned);
+  return Number.isFinite(val) ? val : null;
+}
+
+function formatSignedDelta(value: number | null, fallbackRaw: string): string {
+  if (value === null) return normalizeSpaces(fallbackRaw);
+  const absFormatted = Number.isInteger(value)
+    ? String(Math.abs(value))
+    : Math.abs(value).toFixed(1).replace('.', ',');
+  if (value > 0) return `+${absFormatted}`;
+  if (value < 0) return `-${absFormatted}`;
+  return '0';
+}
+
+function extractPlayerCardFromPage(
+  $: cheerio.CheerioAPI,
+  origin: string,
+  fallbackStartNumber: number,
+  targetUrl: string,
+): Omit<ImportedPlayerCardData, 'cached' | 'fetchedAt'> | null {
+  const tables = $('table.CRs1');
+  if (tables.length === 0) return null;
+
+  // Table 0: 2-column player metadata card
+  const metaMap = new Map<string, string>();
+  const infoTable = tables.eq(0);
+  infoTable.find('> tbody > tr, > tr').each((_, tr) => {
+    const cells = $(tr).children('td, th');
+    if (cells.length >= 2) {
+      const key = normalizeSpaces($(cells[0]).text()).toLowerCase();
+      const val = normalizeSpaces($(cells[1]).text());
+      if (key && !metaMap.has(key)) {
+        metaMap.set(key, val);
+      }
+    }
+  });
+
+  const readMeta = (keys: string[]): string => {
+    for (const k of keys) {
+      const direct = metaMap.get(k);
+      if (direct !== undefined) return direct;
+    }
+    for (const [key, val] of metaMap.entries()) {
+      if (keys.some((k) => key.includes(k))) return val;
+    }
+    return '';
+  };
+
+  const name = readMeta(['name', 'nome', 'spieler', 'jugador']).slice(0, 160);
+  if (!name) return null;
+
+  const title = readMeta(['title', 'título', 'titulo', 'titel']).slice(0, 16);
+  const startNumber =
+    parseInteger(readMeta(['starting rank', 'ranking inicial', 'startrang', 'no.'])) ||
+    fallbackStartNumber;
+  const ratingInternational = Math.min(
+    4000,
+    parseInteger(
+      readMeta(['rating international', 'elo internacional', 'fide rating', 'rtgi']),
+    ),
+  );
+  const ratingNational = Math.min(
+    4000,
+    parseInteger(readMeta(['rating national', 'elo nacional', 'rtgn'])),
+  );
+  const performanceRating = Math.min(
+    4000,
+    parseInteger(readMeta(['performance rating', 'performance', 'leistung'])),
+  );
+
+  const rawFideDelta = readMeta(['fide rtg +/-', 'fide-rtg +/-', 'elo fide +/-', 'rtg +/-']);
+  const fideRatingDelta = parseSignedDecimal(rawFideDelta);
+  const fideRatingDeltaText =
+    fideRatingDelta !== null ? formatSignedDelta(fideRatingDelta, rawFideDelta) : '';
+
+  const rawNatDelta = readMeta(['nat. rtg +/-', 'national rtg +/-', 'elo nacional +/-']);
+  const nationalRatingDelta = parseSignedDecimal(rawNatDelta);
+  const nationalRatingDeltaText =
+    nationalRatingDelta !== null ? formatSignedDelta(nationalRatingDelta, rawNatDelta) : '';
+
+  const rawPoints = readMeta(['points', 'pontos', 'punkte', 'pts']);
+  const points = rawPoints.replace(/0\.5/g, '½').slice(0, 16);
+  const rank = parseInteger(readMeta(['rank', 'lugar', 'rang', 'colocação', 'pos']));
+  const federation = readMeta(['federation', 'federação', 'federacao', 'fed', 'land']).slice(0, 10);
+  const clubOrCity = readMeta(['club/city', 'clube/cidade', 'verein/ort', 'club']).slice(0, 80);
+  const fideId = readMeta(['fide-id', 'número fide', 'numero fide', 'fide id'])
+    .replace(/[^\d]/g, '')
+    .slice(0, 20);
+  const identNumber = readMeta(['ident-number', 'número nacional', 'numero nacional', 'ident'])
+    .replace(/[^\dA-Za-z-]/g, '')
+    .slice(0, 24);
+  const yearOfBirth = readMeta(['year of birth', 'ano de nascimento', 'geburtsjahr'])
+    .replace(/[^\d]/g, '')
+    .slice(0, 4);
+
+  // Table 1: round-by-round schedule & results
+  const rounds: ImportedPlayerCardRound[] = [];
+  if (tables.length >= 2) {
+    const scheduleTable = tables.eq(1);
+    const scheduleRows = scheduleTable.find('> tbody > tr, > tr');
+    if (scheduleRows.length >= 2) {
+      const headers = $(scheduleRows[0])
+        .children('th, td')
+        .map((_, cell) => normalizeSpaces($(cell).text()).toLowerCase())
+        .get();
+
+      const idxRd = headers.findIndex((h) => h === 'rd.' || h === 'rd' || h === 'rod.');
+      const idxBo = headers.findIndex(
+        (h) => h === 'bo.' || h === 'bo' || h === 'tab.' || h === 'br.' || h === 'mesa',
+      );
+      const idxSno = headers.findIndex(
+        (h) => h === 'sno' || h === 'nº.inic.' || h === 'no.' || h === 'nr' || h === 'snr',
+      );
+      const idxName = headers.findIndex(
+        (h) => h === 'name' || h === 'nome' || h === 'spieler' || h === 'jugador',
+      );
+      const idxRtgI = headers.findIndex(
+        (h) => h === 'rtgi' || h === 'eloi' || h === 'rtg' || h === 'elo',
+      );
+      const idxRtgN = headers.findIndex((h) => h === 'rtgn' || h === 'elon');
+      const idxFed = headers.findIndex((h) => h === 'fed' || h === 'land');
+      const idxClub = headers.findIndex(
+        (h) => h === 'club/city' || h === 'clube/cidade' || h === 'verein/ort',
+      );
+      const idxPts = headers.findIndex(
+        (h) => h === 'pts.' || h === 'pts' || h === 'pkt' || h === 'pontos',
+      );
+      const idxRes = headers.findIndex(
+        (h) => h === 'res.' || h === 'res' || h === 'erg.' || h === 'result',
+      );
+      const idxTitle = idxName > 0 && headers[idxName - 1] === '' ? idxName - 1 : -1;
+
+      scheduleRows.slice(1).each((rowIndex, tr) => {
+        const directCells = $(tr).children('td, th');
+        if (directCells.length < 4) return;
+        const cols = directCells.map((_, cell) => normalizeSpaces($(cell).text())).get();
+
+        const roundNumber =
+          idxRd >= 0 ? parseInteger(cols[idxRd] || '') || rowIndex + 1 : rowIndex + 1;
+        const boardNumber = idxBo >= 0 ? parseInteger(cols[idxBo] || '') : 0;
+        const opponentStartNumber = idxSno >= 0 ? parseInteger(cols[idxSno] || '') : 0;
+        const opponentTitle = idxTitle >= 0 ? (cols[idxTitle] || '').slice(0, 16) : '';
+        const opponentName = idxName >= 0 ? (cols[idxName] || '').slice(0, 160) : '';
+        const opponentRating =
+          idxRtgI >= 0 ? Math.min(4000, parseInteger(cols[idxRtgI] || '')) : 0;
+        const opponentNationalRating =
+          idxRtgN >= 0 ? Math.min(4000, parseInteger(cols[idxRtgN] || '')) : 0;
+        const opponentFederation = idxFed >= 0 ? (cols[idxFed] || '').slice(0, 10) : '';
+        const opponentClub = idxClub >= 0 ? (cols[idxClub] || '').slice(0, 60) : '';
+        const opponentPoints =
+          idxPts >= 0 ? (cols[idxPts] || '').replace(/0\.5/g, '½').slice(0, 16) : '';
+
+        const resCell = idxRes >= 0 ? directCells.eq(idxRes) : null;
+        const colorClass = resCell
+          ? resCell.find('div[class*="Farbe"]').attr('class') || ''
+          : $(tr).find('div[class*="Farbe"]').attr('class') || '';
+        let color: 'white' | 'black' | null = null;
+        if (/farbew/i.test(colorClass)) color = 'white';
+        else if (/farbes/i.test(colorClass)) color = 'black';
+
+        const rawRes = idxRes >= 0 ? cols[idxRes] || '' : '';
+        const result = rawRes.replace(/0\.5/g, '½').replace(/1\/2/g, '½').slice(0, 16);
+
+        const pgnHref =
+          $(tr).find('a[href*="art=36"], a[href*="PartieSuche"]').first().attr('href') || '';
+        let pgnUrl: string | undefined;
+        if (pgnHref) {
+          try {
+            pgnUrl = pgnHref.startsWith('http') ? pgnHref : new URL(pgnHref, origin).toString();
+          } catch {
+            pgnUrl = undefined;
+          }
+        }
+
+        if (!opponentName && !result) return;
+
+        rounds.push({
+          roundNumber,
+          boardNumber,
+          opponentStartNumber,
+          opponentTitle,
+          opponentName,
+          opponentRating,
+          opponentNationalRating,
+          opponentFederation,
+          opponentClub,
+          opponentPoints,
+          color,
+          result,
+          ...(pgnUrl ? { pgnUrl } : {}),
+        });
+      });
+    }
+  }
+
+  return {
+    startNumber,
+    name,
+    title,
+    rank,
+    points,
+    ratingInternational,
+    ratingNational,
+    performanceRating,
+    fideRatingDelta,
+    fideRatingDeltaText,
+    nationalRatingDelta,
+    nationalRatingDeltaText,
+    federation,
+    clubOrCity,
+    fideId,
+    identNumber,
+    yearOfBirth,
+    chessResultsUrl: targetUrl,
+    rounds,
+  };
+}
+
+export async function handleChessResultsPlayerCard(
+  body: Record<string, unknown>,
+): Promise<ApiHandlerResult> {
+  const rawUrl = typeof body.url === 'string' ? body.url : '';
+  const requestedStartNumber =
+    typeof body.startNumber === 'number' && Number.isFinite(body.startNumber)
+      ? Math.round(body.startNumber)
+      : typeof body.startNumber === 'string'
+        ? parseInteger(body.startNumber)
+        : 0;
+  const playerName = typeof body.playerName === 'string' ? body.playerName.trim() : '';
+  const playerRating =
+    typeof body.rating === 'number' && Number.isFinite(body.rating) ? Math.round(body.rating) : 0;
+  const bypassCache = Boolean(body.forceRefresh);
+
+  let normalized: { canonicalUrl: string; fetchUrl: string };
+  try {
+    normalized = validateAndNormalizeChessResultsUrl(rawUrl);
+  } catch (err) {
+    return {
+      status: 400,
+      body: {
+        error: err instanceof Error ? err.message : 'URL do Chess-Results inválida.',
+      },
+    };
+  }
+
+  let startNumber = requestedStartNumber > 0 && requestedStartNumber <= 5000 ? requestedStartNumber : 0;
+
+  if (startNumber === 0 && playerName) {
+    const lookup = await resolveTournamentStartNumbers(normalized.canonicalUrl, normalized.fetchUrl);
+    startNumber = matchStartNumberFromLookup(lookup, playerName, playerRating);
+  }
+
+  if (startNumber <= 0) {
+    return {
+      status: 400,
+      body: {
+        error: 'Informe o número inicial (SNo) ou nome válido do jogador para consultar a ficha no Chess-Results.',
+      },
+    };
+  }
+
+  const cacheKey = `${normalized.canonicalUrl}#snr=${startNumber}`;
+  const cachedEntry = playerCardCache.get(cacheKey);
+  if (!bypassCache && cachedEntry && cachedEntry.expiresAt > Date.now()) {
+    return { status: 200, body: { ...cachedEntry.data, cached: true } };
+  }
+
+  const urlObj = new URL(normalized.canonicalUrl);
+  urlObj.searchParams.set('lan', '1');
+  urlObj.searchParams.set('art', '9');
+  urlObj.searchParams.set('snr', String(startNumber));
+  urlObj.searchParams.set('turdet', 'YES');
+  const targetUrl = urlObj.toString();
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(targetUrl, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; ChessArbiter/1.0)',
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': 'en-US,en;q=0.9,pt-BR;q=0.8',
+      },
+    });
+    if (!response.ok) {
+      return {
+        status: 502,
+        body: { error: `Chess-Results respondeu com HTTP ${response.status}.` },
+      };
+    }
+
+    const html = await response.text();
+    const $ = cheerio.load(html);
+    const extracted = extractPlayerCardFromPage($, urlObj.origin, startNumber, targetUrl);
+
+    if (!extracted) {
+      return {
+        status: 404,
+        body: { error: 'Ficha do jogador não encontrada no Chess-Results.' },
+      };
+    }
+
+    const payload: Omit<ImportedPlayerCardData, 'cached'> = {
+      ...extracted,
+      fetchedAt: new Date().toISOString(),
+    };
+
+    if (playerCardCache.size >= 150) {
+      const oldestKey = playerCardCache.keys().next().value;
+      if (oldestKey) playerCardCache.delete(oldestKey);
+    }
+    playerCardCache.set(cacheKey, {
+      expiresAt: Date.now() + CACHE_TTL_MS,
+      data: payload,
+    });
+
+    return { status: 200, body: { ...payload, cached: false } };
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.name === 'AbortError';
+    return {
+      status: isTimeout ? 504 : 502,
+      body: {
+        error: isTimeout
+          ? 'Tempo limite excedido ao consultar ficha do jogador no Chess-Results (9s).'
+          : err instanceof Error
+            ? `Falha ao consultar Chess-Results: ${err.message}`
+            : 'Falha de comunicação com o Chess-Results.',
+      },
+    };
+  } finally {
+    clearTimeout(timeoutId);
   }
 }

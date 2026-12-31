@@ -171,6 +171,46 @@ export interface ImportedStandingsResponse {
   fetchedAt: string;
 }
 
+export interface ImportedPlayerCardRound {
+  roundNumber: number;
+  boardNumber: number;
+  opponentStartNumber: number;
+  opponentTitle: string;
+  opponentName: string;
+  opponentRating: number;
+  opponentNationalRating: number;
+  opponentFederation: string;
+  opponentClub: string;
+  opponentPoints: string;
+  color: 'white' | 'black' | null;
+  result: string;
+  pgnUrl?: string;
+}
+
+export interface ImportedPlayerCardResponse {
+  startNumber: number;
+  name: string;
+  title: string;
+  rank: number;
+  points: string;
+  ratingInternational: number;
+  ratingNational: number;
+  performanceRating: number;
+  fideRatingDelta: number | null;
+  fideRatingDeltaText: string;
+  nationalRatingDelta: number | null;
+  nationalRatingDeltaText: string;
+  federation: string;
+  clubOrCity: string;
+  fideId: string;
+  identNumber: string;
+  yearOfBirth: string;
+  chessResultsUrl: string;
+  rounds: ImportedPlayerCardRound[];
+  cached: boolean;
+  fetchedAt: string;
+}
+
 export interface RoundRecord {
   id: string;
   tournamentId: string;
@@ -192,12 +232,14 @@ export interface MatchRecord {
   roundNumber: number;
   boardNumber: number;
   whitePlayerId?: string;
+  whiteStartNumber?: number;
   whitePlayerName: string;
   whiteTitle?: string;
   whiteFideId?: string;
   whiteFederation?: string;
   whiteRating?: number;
   blackPlayerId?: string;
+  blackStartNumber?: number;
   blackPlayerName: string;
   blackTitle?: string;
   blackFideId?: string;

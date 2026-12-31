@@ -10,6 +10,7 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -17,6 +18,7 @@ import {
   Clock,
   Globe,
   LayoutGrid,
+  Link2,
   List,
   Maximize2,
   Minimize2,
@@ -48,6 +50,10 @@ import {
 import { ChessPawnIcon } from './ChessEmblem';
 import { FederationBadge } from './FederationBadge';
 import { PlayerOutcomeTag } from './PlayerOutcomeTag';
+import {
+  ShowroomPlayerSheet,
+  type SelectedShowroomPlayer,
+} from './ShowroomPlayerSheet';
 
 interface ShowroomModalProps {
   open: boolean;
@@ -59,12 +65,23 @@ interface ShowroomModalProps {
   matches?: MatchRecord[];
   allowSelection?: boolean;
   initialTournamentId?: string;
+  initialRoundNumber?: number;
+  initialTab?: 'BOARDS' | 'STANDINGS';
 }
 
 function normalizeSearchText(value: string): string {
   return value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function normalizePlayerKey(value?: string): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/gi, ' ')
     .toLowerCase()
     .trim();
 }
@@ -79,12 +96,15 @@ export function ShowroomModal({
   matches: externalMatches,
   allowSelection = false,
   initialTournamentId,
+  initialRoundNumber,
+  initialTab,
 }: ShowroomModalProps) {
-  const [viewTab, setViewTab] = useState<'BOARDS' | 'STANDINGS'>('BOARDS');
+  const [viewTab, setViewTab] = useState<'BOARDS' | 'STANDINGS'>(() => initialTab || 'BOARDS');
   const [carouselIndex, setCarouselIndex] = useState(0);
   const [carouselResetTick, setCarouselResetTick] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [isTvMode, setIsTvMode] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const [tvAutoRotateTabs, setTvAutoRotateTabs] = useState(false);
   const [tvWakeLockEnabled, setTvWakeLockEnabled] = useState(true);
   const [showTvQr, setShowTvQr] = useState(true);
@@ -94,6 +114,7 @@ export function ShowroomModal({
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [favoriteNames, setFavoriteNames] = useState<string[]>([]);
   const [boardLayout, setBoardLayout] = useState<'GRID' | 'LIST'>('GRID');
+  const [selectedPlayer, setSelectedPlayer] = useState<SelectedShowroomPlayer | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nativeFullscreenRef = useRef(false);
 
@@ -114,7 +135,13 @@ export function ShowroomModal({
   const [selectedTournamentId, setSelectedTournamentId] = useState(
     () => initialTournamentId || '',
   );
-  const [selectedRound, setSelectedRound] = useState(1);
+  const [selectedRound, setSelectedRound] = useState(() => initialRoundNumber || 1);
+  const [roundResolutionMode, setRoundResolutionMode] = useState<'AUTO' | 'MANUAL'>(() =>
+    initialRoundNumber ? 'MANUAL' : 'AUTO',
+  );
+  const [hasResolvedRound, setHasResolvedRound] = useState<boolean>(
+    () => !allowSelection || Boolean(initialRoundNumber),
+  );
   const [internalMatches, setInternalMatches] = useState<MatchRecord[]>([]);
   const [loadingTournaments, setLoadingTournaments] = useState(false);
   const [loadingMatches, setLoadingMatches] = useState(false);
@@ -123,6 +150,7 @@ export function ShowroomModal({
 
   const [lastMatchesSyncAt, setLastMatchesSyncAt] = useState<string | null>(null);
   const tournamentsFetchedAtRef = useRef<number>(0);
+  const fetchSeqRef = useRef<number>(0);
   const [tournamentsRevision, setTournamentsRevision] = useState(0);
 
   useEffect(() => {
@@ -131,6 +159,8 @@ export function ShowroomModal({
       setTournaments([]);
       setSelectedTournamentId('');
       setInternalMatches([]);
+      setRoundResolutionMode('AUTO');
+      setHasResolvedRound(false);
       setTournamentsRevision((n) => n + 1);
     };
     window.addEventListener('chess-arbiter:tournaments-changed', onTournamentsChanged);
@@ -138,10 +168,26 @@ export function ShowroomModal({
   }, []);
 
   useEffect(() => {
-    if (open && allowSelection && initialTournamentId) {
+    if (!open) return;
+    if (initialTab) {
+      setViewTab(initialTab);
+    }
+  }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!open || !allowSelection) return;
+    if (initialTournamentId) {
       setSelectedTournamentId(initialTournamentId);
     }
-  }, [open, allowSelection, initialTournamentId]);
+    if (initialRoundNumber) {
+      setSelectedRound(initialRoundNumber);
+      setRoundResolutionMode('MANUAL');
+      setHasResolvedRound(true);
+    } else {
+      setRoundResolutionMode('AUTO');
+      setHasResolvedRound(false);
+    }
+  }, [open, allowSelection, initialTournamentId, initialRoundNumber]);
 
   // Fetch tournaments via server-cached endpoint (with Firestore fallback)
   useEffect(() => {
@@ -225,18 +271,22 @@ export function ShowroomModal({
     return Array.from({ length: count }, (_, i) => i + 1);
   }, [allowSelection, selectedTournament]);
 
-  // Clamp selectedRound when switching to a tournament with fewer rounds
+  // Clamp manually selected round when switching to a tournament with fewer rounds
   useEffect(() => {
-    if (!allowSelection || !selectedTournament) return;
+    if (!allowSelection || !selectedTournament || roundResolutionMode !== 'MANUAL') return;
     const maxRounds = Math.max(selectedTournament.roundsCount || 1, 1);
     if (selectedRound > maxRounds) {
-      setSelectedRound(1);
+      setSelectedRound(maxRounds);
     }
-  }, [allowSelection, selectedTournament, selectedRound]);
+  }, [allowSelection, selectedTournament, selectedRound, roundResolutionMode]);
+
+  const requestedRoundParam =
+    roundResolutionMode === 'AUTO' ? 'latest' : String(selectedRound);
 
   const fetchPublicMatches = useCallback(
     async (forceRefresh = false, showSpinner = false) => {
       if (!allowSelection || !selectedTournamentId) return;
+      const seq = ++fetchSeqRef.current;
       if (showSpinner) {
         setLoadingMatches(true);
       } else if (forceRefresh) {
@@ -248,17 +298,27 @@ export function ShowroomModal({
         const params = new URLSearchParams({
           type: 'matches',
           tournamentId: selectedTournamentId,
-          roundNumber: String(selectedRound),
+          roundNumber: requestedRoundParam,
         });
         if (forceRefresh) params.set('forceRefresh', '1');
 
         const res = await fetch(`/api/showroom?${params.toString()}`);
         if (res.ok) {
           const data = (await res.json()) as {
+            roundNumber?: number;
             matches?: MatchRecord[];
             fetchedAt?: string;
           };
           if (Array.isArray(data.matches)) {
+            if (seq !== fetchSeqRef.current) return;
+            if (
+              typeof data.roundNumber === 'number' &&
+              Number.isInteger(data.roundNumber) &&
+              data.roundNumber >= 1
+            ) {
+              setSelectedRound(data.roundNumber);
+            }
+            setHasResolvedRound(true);
             setInternalMatches(data.matches);
             setLastMatchesSyncAt(data.fetchedAt || new Date().toISOString());
             setLoadingMatches(false);
@@ -269,29 +329,53 @@ export function ShowroomModal({
         throw new Error('Fallback to Firestore');
       } catch {
         try {
+          let targetRound = Number(requestedRoundParam);
+          if (requestedRoundParam === 'latest' || !Number.isInteger(targetRound) || targetRound < 1) {
+            const latestSnap = await getDocs(
+              query(
+                collection(db, 'tournaments', selectedTournamentId, 'matches'),
+                orderBy('roundNumber', 'desc'),
+                limit(1),
+              ),
+            );
+            const parsedLatest = Number(latestSnap.docs[0]?.data()?.roundNumber);
+            targetRound =
+              Number.isInteger(parsedLatest) && parsedLatest >= 1 && parsedLatest <= 50
+                ? parsedLatest
+                : 1;
+          }
+
           const mQuery = query(
             collection(db, 'tournaments', selectedTournamentId, 'matches'),
-            where('roundNumber', '==', selectedRound),
+            where('roundNumber', '==', targetRound),
             limit(300),
           );
           const snap = await getDocs(mQuery);
+          if (seq !== fetchSeqRef.current) return;
           const list = snap.docs
             .map((d) => ({
               ...(d.data() as Omit<MatchRecord, 'id'>),
               id: d.id,
             }))
             .sort((a, b) => a.boardNumber - b.boardNumber);
+          setSelectedRound(targetRound);
+          setHasResolvedRound(true);
           setInternalMatches(list);
           setLastMatchesSyncAt(new Date().toISOString());
         } catch (err) {
-          setLoadError(formatReadableError(err, 'Erro ao carregar resultados do Showroom.'));
+          if (seq === fetchSeqRef.current) {
+            setHasResolvedRound(true);
+            setLoadError(formatReadableError(err, 'Erro ao carregar resultados do Showroom.'));
+          }
         } finally {
-          setLoadingMatches(false);
-          setRefreshingMatches(false);
+          if (seq === fetchSeqRef.current) {
+            setLoadingMatches(false);
+            setRefreshingMatches(false);
+          }
         }
       }
     },
-    [allowSelection, selectedTournamentId, selectedRound],
+    [allowSelection, selectedTournamentId, requestedRoundParam],
   );
 
   // Server-cached fetch + visibility-aware 20s polling (avoids per-spectator onSnapshot read amplification)
@@ -333,7 +417,7 @@ export function ShowroomModal({
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [open, allowSelection, selectedTournamentId, selectedRound, viewTab, isTvMode, tvAutoRotateTabs, fetchPublicMatches]);
+  }, [open, allowSelection, selectedTournamentId, requestedRoundParam, viewTab, isTvMode, tvAutoRotateTabs, fetchPublicMatches]);
 
   const activeTournamentId = allowSelection
     ? selectedTournamentId
@@ -382,14 +466,14 @@ export function ShowroomModal({
   }, [favoriteNames.length, favoritesOnly]);
 
   const favoriteKeySet = useMemo(
-    () => new Set(favoriteNames.map((n) => normalizeSearchText(n)).filter(Boolean)),
+    () => new Set(favoriteNames.map((n) => normalizePlayerKey(n)).filter(Boolean)),
     [favoriteNames],
   );
 
   const isPlayerFavorite = useCallback(
     (name?: string) => {
       if (!name) return false;
-      const key = normalizeSearchText(name);
+      const key = normalizePlayerKey(name);
       return Boolean(key && favoriteKeySet.has(key));
     },
     [favoriteKeySet],
@@ -406,14 +490,14 @@ export function ShowroomModal({
     (rawName?: string) => {
       if (!activeTournamentId || !rawName) return;
       const trimmed = rawName.trim();
-      const key = normalizeSearchText(trimmed);
-      if (!key || key === 'bye' || key === 'nao emparceirado' || key === 'não emparceirado') {
+      const key = normalizePlayerKey(trimmed);
+      if (!key || key === 'bye' || key === 'nao emparceirado') {
         return;
       }
       setFavoriteNames((prev) => {
-        const exists = prev.some((item) => normalizeSearchText(item) === key);
+        const exists = prev.some((item) => normalizePlayerKey(item) === key);
         const next = exists
-          ? prev.filter((item) => normalizeSearchText(item) !== key)
+          ? prev.filter((item) => normalizePlayerKey(item) !== key)
           : [...prev, trimmed].slice(0, 50);
         try {
           if (next.length === 0) {
@@ -490,6 +574,12 @@ export function ShowroomModal({
     [activeChessResultsUrl, activeRoundNumber],
   );
 
+  // Reset cached standings when switching tournament or round
+  useEffect(() => {
+    setOfficialStandings(null);
+    setOfficialStandingsError(null);
+  }, [activeTournamentId, activeRoundNumber]);
+
   // Load official standings when switching to Standings or changing tournament/round
   useEffect(() => {
     const needsStandings = viewTab === 'STANDINGS' || (isTvMode && tvAutoRotateTabs);
@@ -501,7 +591,15 @@ export function ShowroomModal({
       setOfficialStandings(null);
       setOfficialStandingsError(null);
     }
-  }, [open, viewTab, isTvMode, tvAutoRotateTabs, activeChessResultsUrl, activeRoundNumber, fetchOfficialStandings]);
+  }, [
+    open,
+    viewTab,
+    isTvMode,
+    tvAutoRotateTabs,
+    activeChessResultsUrl,
+    activeRoundNumber,
+    fetchOfficialStandings,
+  ]);
 
   const metrics = useMemo(() => {
     const countable = activeMatches.filter((m) => !isNonPlayableMatch(m));
@@ -679,13 +777,17 @@ export function ShowroomModal({
     setStandingsPage(0);
   }, [standingsSearch, isTvMode]);
 
+  const CAROUSEL_PAGE_SIZE = 2;
+  const totalCarouselPages =
+    showroomSlides.length > 0 ? Math.ceil(showroomSlides.length / CAROUSEL_PAGE_SIZE) : 0;
+
   useEffect(() => {
-    if (!open || isPaused || viewTab !== 'BOARDS' || showroomSlides.length <= 1) return;
+    if (!open || isPaused || viewTab !== 'BOARDS' || totalCarouselPages <= 1) return;
     const timer = window.setTimeout(() => {
-      setCarouselIndex((prev) => (prev + 1) % showroomSlides.length);
+      setCarouselIndex((prev) => (prev + 1) % totalCarouselPages);
     }, 5000);
     return () => window.clearTimeout(timer);
-  }, [open, isPaused, viewTab, showroomSlides.length, carouselIndex, carouselResetTick]);
+  }, [open, isPaused, viewTab, totalCarouselPages, carouselIndex, carouselResetTick]);
 
   const standingsFavoritesCount = useMemo(() => {
     if (isTvMode || favoriteKeySet.size === 0) return 0;
@@ -696,11 +798,167 @@ export function ShowroomModal({
     const map = new Map<string, string>();
     for (const r of officialStandings?.standings || []) {
       if (r.name && r.federation) {
-        map.set(normalizeSearchText(r.name), r.federation);
+        map.set(normalizePlayerKey(r.name), r.federation);
       }
     }
     return map;
   }, [officialStandings]);
+
+  const standingsFedByStartNumber = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const r of officialStandings?.standings || []) {
+      if (r.startNumber > 0 && r.federation) {
+        map.set(r.startNumber, r.federation);
+      }
+    }
+    return map;
+  }, [officialStandings]);
+
+  const standingsRowByName = useMemo(() => {
+    const map = new Map<string, ImportedStandingsResponse['standings'][number]>();
+    for (const r of officialStandings?.standings || []) {
+      if (r.name) {
+        map.set(normalizePlayerKey(r.name), r);
+      }
+    }
+    return map;
+  }, [officialStandings]);
+
+  const standingsRowByStartNumber = useMemo(() => {
+    const map = new Map<number, ImportedStandingsResponse['standings'][number]>();
+    for (const r of officialStandings?.standings || []) {
+      if (r.startNumber > 0) {
+        map.set(r.startNumber, r);
+      }
+    }
+    return map;
+  }, [officialStandings]);
+
+  useEffect(() => {
+    if (!open || isTvMode) {
+      setSelectedPlayer(null);
+    }
+  }, [open, isTvMode, activeTournamentId]);
+
+  const openPlayerSheet = useCallback(
+    (candidate: SelectedShowroomPlayer) => {
+      if (isTvMode) return;
+      const trimmed = candidate.name.trim();
+      const key = normalizePlayerKey(trimmed);
+      if (
+        !key ||
+        key === 'bye' ||
+        key === 'nao emparceirado' ||
+        key === 'sem adversario'
+      ) {
+        return;
+      }
+
+      // Resolve startNumber (SNo) and exact match name (SNo first, name fallback)
+      let resolvedStartNumber =
+        candidate.startNumber && candidate.startNumber > 0 ? candidate.startNumber : undefined;
+      let exactName = trimmed;
+
+      if (!resolvedStartNumber) {
+        const standing = standingsRowByName.get(key);
+        if (standing && standing.startNumber > 0) {
+          resolvedStartNumber = standing.startNumber;
+        }
+      }
+
+      for (const m of activeMatches) {
+        const whiteMatches =
+          (resolvedStartNumber && m.whiteStartNumber === resolvedStartNumber) ||
+          (!resolvedStartNumber && normalizePlayerKey(m.whitePlayerName) === key) ||
+          (resolvedStartNumber && !m.whiteStartNumber && normalizePlayerKey(m.whitePlayerName) === key);
+        if (whiteMatches) {
+          exactName = m.whitePlayerName;
+          if (!resolvedStartNumber && m.whiteStartNumber) {
+            resolvedStartNumber = m.whiteStartNumber;
+          }
+          break;
+        }
+        const blackMatches =
+          (resolvedStartNumber && m.blackStartNumber === resolvedStartNumber) ||
+          (!resolvedStartNumber && normalizePlayerKey(m.blackPlayerName) === key) ||
+          (resolvedStartNumber && !m.blackStartNumber && normalizePlayerKey(m.blackPlayerName) === key);
+        if (blackMatches) {
+          exactName = m.blackPlayerName;
+          if (!resolvedStartNumber && m.blackStartNumber) {
+            resolvedStartNumber = m.blackStartNumber;
+          }
+          break;
+        }
+      }
+
+      setSelectedPlayer({
+        ...candidate,
+        startNumber: resolvedStartNumber,
+        name: exactName,
+      });
+
+      // Lazily warm up server-cached official standings so rank/points appear even if opened from Mesas
+      if (activeChessResultsUrl && !officialStandings && !loadingOfficialStandings) {
+        void fetchOfficialStandings(false);
+      }
+    },
+    [
+      isTvMode,
+      activeMatches,
+      standingsRowByName,
+      activeChessResultsUrl,
+      officialStandings,
+      loadingOfficialStandings,
+      fetchOfficialStandings,
+    ],
+  );
+
+  const selectedPlayerStandingRow = useMemo(() => {
+    if (!selectedPlayer) return null;
+    if (selectedPlayer.startNumber && selectedPlayer.startNumber > 0) {
+      const bySnr = standingsRowByStartNumber.get(selectedPlayer.startNumber);
+      if (bySnr) return bySnr;
+    }
+    return standingsRowByName.get(normalizePlayerKey(selectedPlayer.name)) || null;
+  }, [selectedPlayer, standingsRowByStartNumber, standingsRowByName]);
+
+  const selectedPlayerCurrentMatch = useMemo(() => {
+    if (!selectedPlayer) return null;
+    const snr =
+      (selectedPlayer.startNumber && selectedPlayer.startNumber > 0
+        ? selectedPlayer.startNumber
+        : undefined) ||
+      (selectedPlayerStandingRow?.startNumber && selectedPlayerStandingRow.startNumber > 0
+        ? selectedPlayerStandingRow.startNumber
+        : undefined);
+    if (snr) {
+      const bySnr = activeMatches.find(
+        (m) => m.whiteStartNumber === snr || m.blackStartNumber === snr,
+      );
+      if (bySnr) return bySnr;
+    }
+    const key = normalizePlayerKey(selectedPlayer.name);
+    return (
+      activeMatches.find(
+        (m) =>
+          normalizePlayerKey(m.whitePlayerName) === key ||
+          normalizePlayerKey(m.blackPlayerName) === key,
+      ) || null
+    );
+  }, [selectedPlayer, selectedPlayerStandingRow, activeMatches]);
+
+  const handleJumpToPlayerBoard = useCallback(
+    (match: MatchRecord) => {
+      setViewTab('BOARDS');
+      setSelectedPlayer(null);
+      const slideIdx = slideIndexById.get(match.id);
+      if (slideIdx !== undefined) {
+        setCarouselIndex(Math.floor(slideIdx / CAROUSEL_PAGE_SIZE));
+        setCarouselResetTick((t) => t + 1);
+      }
+    },
+    [slideIndexById],
+  );
 
   const filteredOfficialRows = useMemo(() => {
     const rows = officialStandings?.standings || [];
@@ -791,13 +1049,15 @@ export function ShowroomModal({
   if (!open) return null;
 
   const totalSlides = showroomSlides.length;
-  const safeIndex = totalSlides > 0 ? carouselIndex % totalSlides : 0;
-  const currentSlide = totalSlides > 0 ? showroomSlides[safeIndex] : null;
-  const slideOutcomes =
-    currentSlide && !isNonPlayableMatch(currentSlide)
-      ? getPlayerOutcomes(currentSlide.submittedResult)
-      : { white: null, black: null };
-  const slideScore = currentSlide ? currentSlide.submittedResult || '×' : '×';
+  const safePageIndex = totalCarouselPages > 0 ? carouselIndex % totalCarouselPages : 0;
+  const pageStartIndex = safePageIndex * CAROUSEL_PAGE_SIZE;
+  const currentSlides =
+    totalSlides > 0
+      ? showroomSlides.slice(pageStartIndex, pageStartIndex + CAROUSEL_PAGE_SIZE)
+      : [];
+  const featuredSlideIdSet = new Set(currentSlides.map((s) => s.id));
+  const slideRangeStart = pageStartIndex + 1;
+  const slideRangeEnd = pageStartIndex + currentSlides.length;
 
   const isLoading = allowSelection && (loadingTournaments || loadingMatches);
 
@@ -852,7 +1112,9 @@ export function ShowroomModal({
                       : 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900'
                   }`}
                 >
-                  Rodada {activeRoundNumber}
+                  {allowSelection && !hasResolvedRound && loadingMatches
+                    ? 'Rodada ...'
+                    : `Rodada ${activeRoundNumber}`}
                 </span>
               </div>
               <p
@@ -861,8 +1123,11 @@ export function ShowroomModal({
                 }`}
               >
                 <span className="sm:hidden">
-                  {isTvMode ? 'TV' : 'Ao vivo'} · R{activeRoundNumber} · {metrics.approved}/
-                  {metrics.total} aprovadas ({metrics.completionPct}%)
+                  {isTvMode ? 'TV' : 'Ao vivo'} ·{' '}
+                  {allowSelection && !hasResolvedRound && loadingMatches
+                    ? 'R...'
+                    : `R${activeRoundNumber}`}{' '}
+                  · {metrics.approved}/{metrics.total} aprovadas ({metrics.completionPct}%)
                 </span>
                 <span className="hidden sm:inline">
                   {isTvMode ? 'Modo TV' : 'Showroom ao vivo'} · {metrics.approved}/{metrics.total}{' '}
@@ -987,6 +1252,70 @@ export function ShowroomModal({
                 </button>
               )}
 
+              {!isTvMode && activeTournamentId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const shareUrl =
+                      viewTab === 'STANDINGS'
+                        ? buildShowroomPublicUrl(activeTournamentId, { tab: 'STANDINGS' })
+                        : buildShowroomPublicUrl(activeTournamentId, {
+                            roundNumber: activeRoundNumber,
+                          });
+                    const markCopied = () => {
+                      setLinkCopied(true);
+                      window.setTimeout(() => setLinkCopied(false), 2200);
+                    };
+                    if (navigator.clipboard?.writeText) {
+                      navigator.clipboard.writeText(shareUrl).then(markCopied).catch(() => {
+                        const input = document.createElement('input');
+                        input.value = shareUrl;
+                        document.body.appendChild(input);
+                        input.select();
+                        document.execCommand('copy');
+                        document.body.removeChild(input);
+                        markCopied();
+                      });
+                    } else {
+                      const input = document.createElement('input');
+                      input.value = shareUrl;
+                      document.body.appendChild(input);
+                      input.select();
+                      document.execCommand('copy');
+                      document.body.removeChild(input);
+                      markCopied();
+                    }
+                  }}
+                  aria-label={
+                    viewTab === 'STANDINGS'
+                      ? 'Copiar link direto da classificação'
+                      : `Copiar link direto da Rodada ${activeRoundNumber}`
+                  }
+                  title={
+                    viewTab === 'STANDINGS'
+                      ? 'Copiar link direto para a Classificação'
+                      : `Copiar link direto para a Rodada ${activeRoundNumber}`
+                  }
+                  className={`min-h-[40px] min-w-[40px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer whitespace-nowrap transition-colors ${
+                    linkCopied
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  {linkCopied ? (
+                    <>
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span className="hidden lg:inline">Link copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-4 h-4 shrink-0" />
+                      <span className="hidden lg:inline">Copiar link</span>
+                    </>
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => void (isTvMode ? exitTvMode() : enterTvMode())}
@@ -1083,7 +1412,8 @@ export function ShowroomModal({
                   value={selectedTournamentId}
                   onChange={(e) => {
                     setSelectedTournamentId(e.target.value);
-                    setSelectedRound(1);
+                    setRoundResolutionMode('AUTO');
+                    setHasResolvedRound(false);
                   }}
                   disabled={loadingTournaments || tournaments.length === 0}
                   className="w-full min-h-[40px] px-2.5 sm:px-3 py-2 text-xs sm:text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200 truncate"
@@ -1108,7 +1438,11 @@ export function ShowroomModal({
                 <select
                   id="showroom-round"
                   value={selectedTournamentId ? selectedRound : ''}
-                  onChange={(e) => setSelectedRound(Number(e.target.value))}
+                  onChange={(e) => {
+                    setRoundResolutionMode('MANUAL');
+                    setSelectedRound(Number(e.target.value));
+                    setHasResolvedRound(true);
+                  }}
                   disabled={!selectedTournamentId}
                   className="w-full min-h-[40px] px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200 disabled:opacity-60"
                 >
@@ -1412,15 +1746,28 @@ export function ShowroomModal({
                                       {row.title}
                                     </span>
                                   )}
-                                  <span
-                                    className={`font-semibold ${
-                                      isTvMode
-                                        ? 'text-base sm:text-lg text-white'
-                                        : 'text-sm text-slate-900 dark:text-slate-100'
-                                    }`}
-                                  >
-                                    {row.name}
-                                  </span>
+                                  {isTvMode ? (
+                                    <span className="font-semibold text-base sm:text-lg text-white">
+                                      {row.name}
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openPlayerSheet({
+                                          startNumber: row.startNumber || undefined,
+                                          name: row.name,
+                                          title: row.title || undefined,
+                                          rating: row.rating || undefined,
+                                          federation: row.federation || undefined,
+                                        })
+                                      }
+                                      title={`Ver ficha e histórico de ${row.name}`}
+                                      className="text-left font-semibold text-sm text-slate-900 dark:text-slate-100 hover:text-[#0F1E36] dark:hover:text-emerald-300 hover:underline underline-offset-2 cursor-pointer"
+                                    >
+                                      {row.name}
+                                    </button>
+                                  )}
                                   {row.federation && (
                                     <FederationBadge
                                       code={row.federation}
@@ -1481,273 +1828,394 @@ export function ShowroomModal({
             </div>
           ) : (
             <>
-              {/* Football-Broadcast Style Scoreboard Carousel (5s auto-advance) */}
-              {currentSlide && (
+              {/* Football-Broadcast Style Dual Scoreboard Carousel (2 by 2, 5s auto-advance) */}
+              {currentSlides.length > 0 && (
                 <div
                   className={`rounded-2xl text-white border border-slate-800 shadow-lg overflow-hidden ${
-                    isTvMode ? 'bg-slate-900/70 p-6 sm:p-8' : 'bg-slate-950 p-4 sm:p-6'
+                    isTvMode ? 'bg-slate-900/70 p-5 sm:p-7' : 'bg-slate-950 p-3.5 sm:p-5'
                   }`}
                 >
                   {/* Top Scoreboard Bar */}
-                  <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-800">
-                    <div className="flex items-center gap-2.5">
+                  <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-slate-800">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`px-2.5 py-1 rounded-md bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 font-mono font-bold tracking-wider ${
+                        className={`px-2.5 py-1 rounded-md bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 font-mono font-bold tracking-wider whitespace-nowrap ${
                           isTvMode ? 'text-sm' : 'text-xs'
                         }`}
                       >
-                        MESA {String(currentSlide.boardNumber).padStart(2, '0')}
+                        {currentSlides.length === 2
+                          ? `MESAS ${String(currentSlides[0].boardNumber).padStart(2, '0')} e ${String(currentSlides[1].boardNumber).padStart(2, '0')}`
+                          : `MESA ${String(currentSlides[0].boardNumber).padStart(2, '0')}`}
                       </span>
-                      <span className="text-xs text-slate-300 font-medium">
-                        {MATCH_STATUS_LABELS[currentSlide.status]}
+                      <span className="text-xs text-slate-400 font-medium hidden sm:inline truncate">
+                        {currentSlides.length === 2
+                          ? 'Placar ao vivo'
+                          : MATCH_STATUS_LABELS[currentSlides[0].status]}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-mono text-slate-400 hidden sm:inline">
-                        {isPaused ? 'Pausado' : 'Atualiza a cada 5s'}
-                      </span>
-                      {totalSlides > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setIsPaused((p) => !p)}
-                          aria-label={isPaused ? 'Retomar carrossel' : 'Pausar carrossel'}
-                          title={isPaused ? 'Retomar rotação automática' : 'Pausar rotação automática'}
-                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
-                        >
-                          {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-                        </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {totalCarouselPages > 1 && (
+                        <>
+                          <span className="text-[11px] font-mono text-slate-400 hidden sm:inline">
+                            {isPaused ? 'Pausado' : 'Atualiza a cada 5s'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setIsPaused((p) => !p)}
+                            aria-label={isPaused ? 'Retomar carrossel' : 'Pausar carrossel'}
+                            title={isPaused ? 'Retomar rotação automática' : 'Pausar rotação automática'}
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                          >
+                            {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"
+                        disabled={totalCarouselPages <= 1}
                         onClick={() => {
-                          setCarouselIndex((prev) => (prev - 1 + totalSlides) % totalSlides);
+                          setCarouselIndex(
+                            (prev) => (prev - 1 + totalCarouselPages) % totalCarouselPages,
+                          );
                           setCarouselResetTick((t) => t + 1);
                         }}
-                        aria-label="Partida anterior"
-                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                        aria-label="Par de partidas anterior"
+                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
-                      <span className="font-mono text-xs tabular-nums text-slate-300 min-w-[44px] text-center">
-                        {safeIndex + 1}/{totalSlides}
+                      <span className="font-mono text-xs tabular-nums text-slate-300 min-w-[54px] text-center">
+                        {slideRangeStart === slideRangeEnd
+                          ? `${slideRangeStart}/${totalSlides}`
+                          : `${slideRangeStart}–${slideRangeEnd}/${totalSlides}`}
                       </span>
                       <button
                         type="button"
+                        disabled={totalCarouselPages <= 1}
                         onClick={() => {
-                          setCarouselIndex((prev) => (prev + 1) % totalSlides);
+                          setCarouselIndex((prev) => (prev + 1) % totalCarouselPages);
                           setCarouselResetTick((t) => t + 1);
                         }}
-                        aria-label="Próxima partida"
-                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                        aria-label="Próximo par de partidas"
+                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
 
-                  {/* Animated Football Scoreboard Row (Smooth Slow Fade) */}
-                  <div className={`relative ${isTvMode ? 'pt-7 pb-2' : 'pt-5'}`}>
+                  {/* Animated Dual Scoreboard Cards (Smooth Fade, 2 Results Side-by-Side on Desktop/TV) */}
+                  <div className={`relative ${isTvMode ? 'pt-5 pb-1' : 'pt-4'}`}>
                     <AnimatePresence mode="wait" initial={false}>
                       <motion.div
-                        key={currentSlide.id}
+                        key={currentSlides.map((s) => s.id).join('__')}
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
                         transition={{
-                          duration: 0.85,
+                          duration: 0.75,
                           ease: [0.4, 0, 0.2, 1],
                         }}
-                        className="grid grid-cols-1 md:grid-cols-11 items-center gap-4"
+                        className={
+                          currentSlides.length === 1
+                            ? 'max-w-3xl mx-auto w-full'
+                            : 'grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4'
+                        }
                       >
-                        {/* White Player */}
-                        <div className="md:col-span-4 flex items-center gap-3 min-w-0">
-                          <ChessPawnIcon
-                            pieceColor="white"
-                            className={isTvMode ? 'w-10 h-10 shrink-0' : 'w-8 h-8 shrink-0'}
-                          />
-                          <div className="min-w-0 flex flex-col items-start gap-1.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              {currentSlide.whiteTitle && (
-                                <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold">
-                                  {currentSlide.whiteTitle}
-                                </span>
-                              )}
-                              <span
-                                className={`font-display font-bold text-white leading-tight break-words ${
-                                  isTvMode ? 'text-2xl sm:text-3xl' : 'text-lg sm:text-2xl'
-                                }`}
-                              >
-                                {currentSlide.whitePlayerName}
-                              </span>
-                              {!isTvMode && !isNonPlayableMatch(currentSlide) && (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleFavoritePlayer(currentSlide.whitePlayerName)}
-                                  aria-pressed={isPlayerFavorite(currentSlide.whitePlayerName)}
-                                  aria-label={
-                                    isPlayerFavorite(currentSlide.whitePlayerName)
-                                      ? `Remover ${currentSlide.whitePlayerName} dos favoritos`
-                                      : `Favoritar ${currentSlide.whitePlayerName}`
-                                  }
-                                  title={
-                                    isPlayerFavorite(currentSlide.whitePlayerName)
-                                      ? 'Remover dos favoritos'
-                                      : 'Acompanhar jogador (salvo neste aparelho)'
-                                  }
-                                  className="p-1 rounded-md hover:bg-slate-800 cursor-pointer shrink-0 transition-colors"
-                                >
-                                  <Star
-                                    className={`w-4 h-4 ${
-                                      isPlayerFavorite(currentSlide.whitePlayerName)
-                                        ? 'fill-amber-400 text-amber-400'
-                                        : 'text-slate-500 hover:text-amber-400'
-                                    }`}
-                                  />
-                                </button>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              {(currentSlide.whiteFederation ||
-                                standingsFedByName.get(
-                                  normalizeSearchText(currentSlide.whitePlayerName),
-                                )) && (
-                                <FederationBadge
-                                  code={
-                                    currentSlide.whiteFederation ||
-                                    standingsFedByName.get(
-                                      normalizeSearchText(currentSlide.whitePlayerName),
-                                    )
-                                  }
-                                  showCode
-                                  showName={isTvMode}
-                                  size="sm"
-                                  codeClassName="font-mono text-xs text-slate-300"
-                                  nameClassName="text-xs text-slate-400"
-                                />
-                              )}
-                              {currentSlide.whiteRating ? (
-                                <span className="font-mono text-xs text-slate-400">
-                                  Rating {currentSlide.whiteRating}
-                                </span>
-                              ) : null}
-                              {slideOutcomes.white && (
-                                <PlayerOutcomeTag outcome={slideOutcomes.white} />
-                              )}
-                            </div>
-                          </div>
-                        </div>
+                        {currentSlides.map((slide) => {
+                          const outcomes = !isNonPlayableMatch(slide)
+                            ? getPlayerOutcomes(slide.submittedResult)
+                            : { white: null, black: null };
+                          const score = slide.submittedResult || '×';
+                          const whiteFed =
+                            slide.whiteFederation ||
+                            (slide.whiteStartNumber
+                              ? standingsFedByStartNumber.get(slide.whiteStartNumber)
+                              : undefined) ||
+                            standingsFedByName.get(normalizePlayerKey(slide.whitePlayerName));
+                          const blackFed =
+                            slide.blackFederation ||
+                            (slide.blackStartNumber
+                              ? standingsFedByStartNumber.get(slide.blackStartNumber)
+                              : undefined) ||
+                            standingsFedByName.get(normalizePlayerKey(slide.blackPlayerName));
+                          const isWhiteFav =
+                            !isTvMode && !isNonPlayableMatch(slide) && isPlayerFavorite(slide.whitePlayerName);
+                          const isBlackFav =
+                            !isTvMode && !isNonPlayableMatch(slide) && isPlayerFavorite(slide.blackPlayerName);
 
-                        {/* Center Scoreboard Box */}
-                        <div className="md:col-span-3 flex flex-col items-center justify-center">
-                          <div
-                            className={`rounded-xl bg-slate-900 border-2 border-slate-700 text-center ${
-                              isTvMode ? 'px-8 py-4 min-w-[176px]' : 'px-6 py-3 min-w-[148px]'
-                            }`}
-                          >
+                          const scoreBoxBorder = slide.submittedResult
+                            ? slide.status === 'APROVADO'
+                              ? 'border-emerald-500/50 bg-emerald-950/25'
+                              : 'border-amber-500/50 bg-amber-950/25'
+                            : 'border-slate-700 bg-slate-950';
+
+                          const statusBadgeText = slide.submittedResult
+                            ? slide.status === 'APROVADO'
+                              ? 'Oficial'
+                              : 'Conferência'
+                            : 'Em jogo';
+
+                          const statusTextColor = slide.submittedResult
+                            ? slide.status === 'APROVADO'
+                              ? 'text-emerald-400'
+                              : 'text-amber-300'
+                            : 'text-slate-400';
+
+                          return (
                             <div
-                              className={`font-mono font-extrabold tabular-nums tracking-tight text-white leading-none ${
-                                isTvMode ? 'text-4xl sm:text-5xl' : 'text-3xl sm:text-4xl'
+                              key={slide.id}
+                              className={`rounded-xl border border-slate-800/90 flex flex-col justify-between gap-3 ${
+                                isTvMode
+                                  ? 'bg-slate-950/75 p-4 sm:p-5'
+                                  : 'bg-slate-900/80 p-3.5 sm:p-4'
                               }`}
                             >
-                              {slideScore}
-                            </div>
-                            <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mt-1.5">
-                              {currentSlide.submittedResult
-                                ? currentSlide.status === 'APROVADO'
-                                  ? 'Resultado Oficial'
-                                  : 'Aguardando Conferência'
-                                : 'Em andamento'}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Black Player */}
-                        <div className="md:col-span-4 flex items-center md:flex-row-reverse gap-3 min-w-0">
-                          <ChessPawnIcon
-                            pieceColor="black"
-                            className={isTvMode ? 'w-10 h-10 shrink-0' : 'w-8 h-8 shrink-0'}
-                          />
-                          <div className="min-w-0 flex flex-col items-start md:items-end md:text-right gap-1.5">
-                            <div className="flex flex-wrap items-center md:justify-end gap-2">
-                              {!isTvMode && !isNonPlayableMatch(currentSlide) && (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleFavoritePlayer(currentSlide.blackPlayerName)}
-                                  aria-pressed={isPlayerFavorite(currentSlide.blackPlayerName)}
-                                  aria-label={
-                                    isPlayerFavorite(currentSlide.blackPlayerName)
-                                      ? `Remover ${currentSlide.blackPlayerName} dos favoritos`
-                                      : `Favoritar ${currentSlide.blackPlayerName}`
-                                  }
-                                  title={
-                                    isPlayerFavorite(currentSlide.blackPlayerName)
-                                      ? 'Remover dos favoritos'
-                                      : 'Acompanhar jogador (salvo neste aparelho)'
-                                  }
-                                  className="p-1 rounded-md hover:bg-slate-800 cursor-pointer shrink-0 transition-colors order-last md:order-first"
+                              {/* Individual Match Header */}
+                              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+                                <span
+                                  className={`font-mono font-bold tracking-wider text-emerald-300 ${
+                                    isTvMode ? 'text-xs sm:text-sm' : 'text-[11px] sm:text-xs'
+                                  }`}
                                 >
-                                  <Star
-                                    className={`w-4 h-4 ${
-                                      isPlayerFavorite(currentSlide.blackPlayerName)
-                                        ? 'fill-amber-400 text-amber-400'
-                                        : 'text-slate-500 hover:text-amber-400'
+                                  MESA {String(slide.boardNumber).padStart(2, '0')}
+                                </span>
+                                <span className={`text-[11px] font-medium ${statusTextColor}`}>
+                                  {MATCH_STATUS_LABELS[slide.status]}
+                                </span>
+                              </div>
+
+                              {/* Players Stack + Score Box */}
+                              <div className="flex items-center justify-between gap-3 sm:gap-4 min-w-0">
+                                <div className="flex-1 min-w-0 space-y-2.5">
+                                  {/* White Player */}
+                                  <div className="flex items-start gap-2.5 min-w-0">
+                                    <ChessPawnIcon
+                                      pieceColor="white"
+                                      className={
+                                        isTvMode
+                                          ? 'w-7 h-7 shrink-0 mt-0.5'
+                                          : 'w-5 h-5 sm:w-6 sm:h-6 shrink-0 mt-0.5'
+                                      }
+                                    />
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        {slide.whiteTitle && (
+                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold leading-none">
+                                            {slide.whiteTitle}
+                                          </span>
+                                        )}
+                                        {isTvMode || isNonPlayableMatch(slide) ? (
+                                          <span
+                                            className={`font-display font-bold text-white leading-snug break-words ${
+                                              isTvMode
+                                                ? 'text-lg sm:text-xl xl:text-2xl'
+                                                : 'text-sm sm:text-base'
+                                            }`}
+                                          >
+                                            {slide.whitePlayerName}
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              openPlayerSheet({
+                                                startNumber: slide.whiteStartNumber,
+                                                name: slide.whitePlayerName,
+                                                title: slide.whiteTitle,
+                                                rating: slide.whiteRating,
+                                                federation: whiteFed,
+                                              })
+                                            }
+                                            title={`Ver ficha e histórico de ${slide.whitePlayerName}`}
+                                            className="text-left font-display font-bold text-sm sm:text-base text-white hover:text-emerald-300 hover:underline underline-offset-2 leading-snug break-words cursor-pointer"
+                                          >
+                                            {slide.whitePlayerName}
+                                          </button>
+                                        )}
+                                        {!isTvMode && !isNonPlayableMatch(slide) && (
+                                          <button
+                                            type="button"
+                                            onClick={() => toggleFavoritePlayer(slide.whitePlayerName)}
+                                            aria-pressed={isWhiteFav}
+                                            aria-label={
+                                              isWhiteFav
+                                                ? `Remover ${slide.whitePlayerName} dos favoritos`
+                                                : `Favoritar ${slide.whitePlayerName}`
+                                            }
+                                            title={
+                                              isWhiteFav
+                                                ? 'Remover dos favoritos'
+                                                : 'Acompanhar jogador (salvo neste aparelho)'
+                                            }
+                                            className="p-0.5 rounded-md hover:bg-slate-800 cursor-pointer shrink-0 transition-colors"
+                                          >
+                                            <Star
+                                              className={`w-3.5 h-3.5 ${
+                                                isWhiteFav
+                                                  ? 'fill-amber-400 text-amber-400'
+                                                  : 'text-slate-500 hover:text-amber-400'
+                                              }`}
+                                            />
+                                          </button>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        {whiteFed && (
+                                          <FederationBadge
+                                            code={whiteFed}
+                                            showCode
+                                            showName={isTvMode}
+                                            size="xs"
+                                            codeClassName="font-mono text-[11px] text-slate-300"
+                                            nameClassName="text-[11px] text-slate-400"
+                                          />
+                                        )}
+                                        {slide.whiteRating ? (
+                                          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                            {slide.whiteRating}
+                                          </span>
+                                        ) : null}
+                                        {outcomes.white && (
+                                          <PlayerOutcomeTag outcome={outcomes.white} compact />
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="border-t border-slate-800/70" />
+
+                                  {/* Black Player */}
+                                  <div className="flex items-start gap-2.5 min-w-0">
+                                    <ChessPawnIcon
+                                      pieceColor="black"
+                                      className={
+                                        isTvMode
+                                          ? 'w-7 h-7 shrink-0 mt-0.5'
+                                          : 'w-5 h-5 sm:w-6 sm:h-6 shrink-0 mt-0.5'
+                                      }
+                                    />
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        {slide.blackTitle && (
+                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold leading-none">
+                                            {slide.blackTitle}
+                                          </span>
+                                        )}
+                                        {isTvMode || isNonPlayableMatch(slide) ? (
+                                          <span
+                                            className={`font-display font-bold text-white leading-snug break-words ${
+                                              isTvMode
+                                                ? 'text-lg sm:text-xl xl:text-2xl'
+                                                : 'text-sm sm:text-base'
+                                            }`}
+                                          >
+                                            {slide.blackPlayerName}
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              openPlayerSheet({
+                                                startNumber: slide.blackStartNumber,
+                                                name: slide.blackPlayerName,
+                                                title: slide.blackTitle,
+                                                rating: slide.blackRating,
+                                                federation: blackFed,
+                                              })
+                                            }
+                                            title={`Ver ficha e histórico de ${slide.blackPlayerName}`}
+                                            className="text-left font-display font-bold text-sm sm:text-base text-white hover:text-emerald-300 hover:underline underline-offset-2 leading-snug break-words cursor-pointer"
+                                          >
+                                            {slide.blackPlayerName}
+                                          </button>
+                                        )}
+                                        {!isTvMode && !isNonPlayableMatch(slide) && (
+                                          <button
+                                            type="button"
+                                            onClick={() => toggleFavoritePlayer(slide.blackPlayerName)}
+                                            aria-pressed={isBlackFav}
+                                            aria-label={
+                                              isBlackFav
+                                                ? `Remover ${slide.blackPlayerName} dos favoritos`
+                                                : `Favoritar ${slide.blackPlayerName}`
+                                            }
+                                            title={
+                                              isBlackFav
+                                                ? 'Remover dos favoritos'
+                                                : 'Acompanhar jogador (salvo neste aparelho)'
+                                            }
+                                            className="p-0.5 rounded-md hover:bg-slate-800 cursor-pointer shrink-0 transition-colors"
+                                          >
+                                            <Star
+                                              className={`w-3.5 h-3.5 ${
+                                                isBlackFav
+                                                  ? 'fill-amber-400 text-amber-400'
+                                                  : 'text-slate-500 hover:text-amber-400'
+                                              }`}
+                                            />
+                                          </button>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        {blackFed && (
+                                          <FederationBadge
+                                            code={blackFed}
+                                            showCode
+                                            showName={isTvMode}
+                                            size="xs"
+                                            codeClassName="font-mono text-[11px] text-slate-300"
+                                            nameClassName="text-[11px] text-slate-400"
+                                          />
+                                        )}
+                                        {slide.blackRating ? (
+                                          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                            {slide.blackRating}
+                                          </span>
+                                        ) : null}
+                                        {outcomes.black && (
+                                          <PlayerOutcomeTag outcome={outcomes.black} compact />
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Right Scoreboard Box */}
+                                <div
+                                  className={`rounded-xl border-2 text-center shrink-0 flex flex-col items-center justify-center ${scoreBoxBorder} ${
+                                    isTvMode
+                                      ? 'px-4 py-3.5 min-w-[116px] sm:min-w-[138px]'
+                                      : 'px-3 py-2.5 min-w-[82px] sm:min-w-[104px]'
+                                  }`}
+                                >
+                                  <div
+                                    className={`font-mono font-extrabold tabular-nums tracking-tight text-white leading-none whitespace-nowrap ${
+                                      isTvMode
+                                        ? 'text-2xl sm:text-3xl xl:text-4xl'
+                                        : 'text-xl sm:text-2xl'
                                     }`}
-                                  />
-                                </button>
-                              )}
-                              {currentSlide.blackTitle && (
-                                <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold">
-                                  {currentSlide.blackTitle}
-                                </span>
-                              )}
-                              <span
-                                className={`font-display font-bold text-white leading-tight break-words ${
-                                  isTvMode ? 'text-2xl sm:text-3xl' : 'text-lg sm:text-2xl'
-                                }`}
-                              >
-                                {currentSlide.blackPlayerName}
-                              </span>
+                                  >
+                                    {score}
+                                  </div>
+                                  <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mt-1.5 whitespace-nowrap">
+                                    {statusBadgeText}
+                                  </div>
+                                </div>
+                              </div>
                             </div>
-                            <div className="flex items-center md:justify-end gap-2 flex-wrap">
-                              {slideOutcomes.black && (
-                                <PlayerOutcomeTag outcome={slideOutcomes.black} />
-                              )}
-                              {currentSlide.blackRating ? (
-                                <span className="font-mono text-xs text-slate-400">
-                                  Rating {currentSlide.blackRating}
-                                </span>
-                              ) : null}
-                              {(currentSlide.blackFederation ||
-                                standingsFedByName.get(
-                                  normalizeSearchText(currentSlide.blackPlayerName),
-                                )) && (
-                                <FederationBadge
-                                  code={
-                                    currentSlide.blackFederation ||
-                                    standingsFedByName.get(
-                                      normalizeSearchText(currentSlide.blackPlayerName),
-                                    )
-                                  }
-                                  showCode
-                                  showName={isTvMode}
-                                  size="sm"
-                                  codeClassName="font-mono text-xs text-slate-300"
-                                  nameClassName="text-xs text-slate-400"
-                                />
-                              )}
-                            </div>
-                          </div>
-                        </div>
+                          );
+                        })}
                       </motion.div>
                     </AnimatePresence>
                   </div>
 
                   {/* Smooth 5s Auto-Advance Progress Indicator */}
-                  {totalSlides > 1 && !isPaused && (
-                    <div className="mt-5 h-0.5 w-full bg-slate-800/80 rounded-full overflow-hidden">
+                  {totalCarouselPages > 1 && !isPaused && (
+                    <div className="mt-4 h-0.5 w-full bg-slate-800/80 rounded-full overflow-hidden">
                       <motion.div
-                        key={`${currentSlide.id}-${safeIndex}-${carouselResetTick}`}
+                        key={`${safePageIndex}-${carouselResetTick}`}
                         initial={{ scaleX: 0 }}
                         animate={{ scaleX: 1 }}
                         transition={{ duration: 5, ease: 'linear' }}
@@ -1783,7 +2251,7 @@ export function ShowroomModal({
                             if (firstPlayable) {
                               const idx = slideIndexById.get(firstPlayable.id);
                               if (idx !== undefined) {
-                                setCarouselIndex(idx);
+                                setCarouselIndex(Math.floor(idx / CAROUSEL_PAGE_SIZE));
                                 setCarouselResetTick((t) => t + 1);
                               }
                             }
@@ -2136,7 +2604,7 @@ export function ShowroomModal({
                   >
                     {filteredBoardMatches.map((m) => {
                       const nonPlayable = isNonPlayableMatch(m);
-                      const isFeatured = currentSlide?.id === m.id;
+                      const isFeatured = featuredSlideIdSet.has(m.id);
                       const slideIdx = slideIndexById.get(m.id);
                       const outcomes = nonPlayable
                         ? { white: null, black: null }
@@ -2200,14 +2668,14 @@ export function ShowroomModal({
                           tabIndex={slideIdx !== undefined ? 0 : undefined}
                           onClick={() => {
                             if (slideIdx !== undefined) {
-                              setCarouselIndex(slideIdx);
+                              setCarouselIndex(Math.floor(slideIdx / CAROUSEL_PAGE_SIZE));
                               setCarouselResetTick((t) => t + 1);
                             }
                           }}
                           onKeyDown={(e) => {
                             if (slideIdx !== undefined && (e.key === 'Enter' || e.key === ' ')) {
                               e.preventDefault();
-                              setCarouselIndex(slideIdx);
+                              setCarouselIndex(Math.floor(slideIdx / CAROUSEL_PAGE_SIZE));
                               setCarouselResetTick((t) => t + 1);
                             }
                           }}
@@ -2283,35 +2751,67 @@ export function ShowroomModal({
                                 <ChessPawnIcon pieceColor="white" className="w-3.5 h-3.5 shrink-0" />
                                 {(m.whiteFederation ||
                                   standingsFedByName.get(
-                                    normalizeSearchText(m.whitePlayerName),
+                                    normalizePlayerKey(m.whitePlayerName),
                                   )) && (
                                   <FederationBadge
                                     code={
                                       m.whiteFederation ||
                                       standingsFedByName.get(
-                                        normalizeSearchText(m.whitePlayerName),
+                                        normalizePlayerKey(m.whitePlayerName),
                                       )
                                     }
                                     showCode={false}
                                     size="xs"
                                   />
                                 )}
-                                <p
-                                  className={`text-xs sm:text-sm font-semibold truncate ${
-                                    isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'
-                                  }`}
-                                >
-                                  {m.whiteTitle ? (
-                                    <span
-                                      className={`font-mono text-[11px] mr-1 ${
-                                        isTvMode ? 'text-amber-300' : 'text-slate-500'
-                                      }`}
-                                    >
-                                      {m.whiteTitle}
-                                    </span>
-                                  ) : null}
-                                  {m.whitePlayerName}
-                                </p>
+                                {isTvMode || nonPlayable ? (
+                                  <p
+                                    className={`text-xs sm:text-sm font-semibold truncate ${
+                                      isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'
+                                    }`}
+                                  >
+                                    {m.whiteTitle ? (
+                                      <span
+                                        className={`font-mono text-[11px] mr-1 ${
+                                          isTvMode ? 'text-amber-300' : 'text-slate-500'
+                                        }`}
+                                      >
+                                        {m.whiteTitle}
+                                      </span>
+                                    ) : null}
+                                    {m.whitePlayerName}
+                                  </p>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openPlayerSheet({
+                                        startNumber: m.whiteStartNumber,
+                                        name: m.whitePlayerName,
+                                        title: m.whiteTitle,
+                                        rating: m.whiteRating,
+                                        federation:
+                                          m.whiteFederation ||
+                                          (m.whiteStartNumber
+                                            ? standingsFedByStartNumber.get(m.whiteStartNumber)
+                                            : undefined) ||
+                                          standingsFedByName.get(
+                                            normalizePlayerKey(m.whitePlayerName),
+                                          ),
+                                      });
+                                    }}
+                                    title={`Ver ficha e histórico de ${m.whitePlayerName}`}
+                                    className="text-left text-xs sm:text-sm font-semibold truncate text-slate-900 dark:text-slate-100 hover:text-[#0F1E36] dark:hover:text-emerald-300 hover:underline underline-offset-2 cursor-pointer"
+                                  >
+                                    {m.whiteTitle ? (
+                                      <span className="font-mono text-[11px] mr-1 text-slate-500">
+                                        {m.whiteTitle}
+                                      </span>
+                                    ) : null}
+                                    {m.whitePlayerName}
+                                  </button>
+                                )}
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {outcomes.white && <PlayerOutcomeTag outcome={outcomes.white} compact />}
@@ -2352,35 +2852,67 @@ export function ShowroomModal({
                                 <ChessPawnIcon pieceColor="black" className="w-3.5 h-3.5 shrink-0" />
                                 {(m.blackFederation ||
                                   standingsFedByName.get(
-                                    normalizeSearchText(m.blackPlayerName),
+                                    normalizePlayerKey(m.blackPlayerName),
                                   )) && (
                                   <FederationBadge
                                     code={
                                       m.blackFederation ||
                                       standingsFedByName.get(
-                                        normalizeSearchText(m.blackPlayerName),
+                                        normalizePlayerKey(m.blackPlayerName),
                                       )
                                     }
                                     showCode={false}
                                     size="xs"
                                   />
                                 )}
-                                <p
-                                  className={`text-xs sm:text-sm font-semibold truncate ${
-                                    isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'
-                                  }`}
-                                >
-                                  {m.blackTitle ? (
-                                    <span
-                                      className={`font-mono text-[11px] mr-1 ${
-                                        isTvMode ? 'text-amber-300' : 'text-slate-500'
-                                      }`}
-                                    >
-                                      {m.blackTitle}
-                                    </span>
-                                  ) : null}
-                                  {m.blackPlayerName}
-                                </p>
+                                {isTvMode || nonPlayable ? (
+                                  <p
+                                    className={`text-xs sm:text-sm font-semibold truncate ${
+                                      isTvMode ? 'text-white' : 'text-slate-900 dark:text-slate-100'
+                                    }`}
+                                  >
+                                    {m.blackTitle ? (
+                                      <span
+                                        className={`font-mono text-[11px] mr-1 ${
+                                          isTvMode ? 'text-amber-300' : 'text-slate-500'
+                                        }`}
+                                      >
+                                        {m.blackTitle}
+                                      </span>
+                                    ) : null}
+                                    {m.blackPlayerName}
+                                  </p>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openPlayerSheet({
+                                        startNumber: m.blackStartNumber,
+                                        name: m.blackPlayerName,
+                                        title: m.blackTitle,
+                                        rating: m.blackRating,
+                                        federation:
+                                          m.blackFederation ||
+                                          (m.blackStartNumber
+                                            ? standingsFedByStartNumber.get(m.blackStartNumber)
+                                            : undefined) ||
+                                          standingsFedByName.get(
+                                            normalizePlayerKey(m.blackPlayerName),
+                                          ),
+                                      });
+                                    }}
+                                    title={`Ver ficha e histórico de ${m.blackPlayerName}`}
+                                    className="text-left text-xs sm:text-sm font-semibold truncate text-slate-900 dark:text-slate-100 hover:text-[#0F1E36] dark:hover:text-emerald-300 hover:underline underline-offset-2 cursor-pointer"
+                                  >
+                                    {m.blackTitle ? (
+                                      <span className="font-mono text-[11px] mr-1 text-slate-500">
+                                        {m.blackTitle}
+                                      </span>
+                                    ) : null}
+                                    {m.blackPlayerName}
+                                  </button>
+                                )}
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {outcomes.black && <PlayerOutcomeTag outcome={outcomes.black} compact />}
@@ -2428,7 +2960,7 @@ export function ShowroomModal({
                   >
                     {filteredBoardMatches.map((m) => {
                       const nonPlayable = isNonPlayableMatch(m);
-                      const isFeatured = currentSlide?.id === m.id;
+                      const isFeatured = featuredSlideIdSet.has(m.id);
                       const isFavTile = !isTvMode && isMatchFavorited(m);
                       let tileStyle = isTvMode
                         ? 'border-slate-700 bg-slate-900/90 text-slate-100'
@@ -2483,7 +3015,7 @@ export function ShowroomModal({
                           type="button"
                           onClick={() => {
                             if (slideIdx !== undefined) {
-                              setCarouselIndex(slideIdx);
+                              setCarouselIndex(Math.floor(slideIdx / CAROUSEL_PAGE_SIZE));
                               setCarouselResetTick((t) => t + 1);
                             }
                           }}
@@ -2541,6 +3073,28 @@ export function ShowroomModal({
           </div>
         )}
       </div>
+
+      {!isTvMode && (
+        <ShowroomPlayerSheet
+          open={Boolean(selectedPlayer)}
+          onClose={() => setSelectedPlayer(null)}
+          tournamentId={activeTournamentId}
+          tournamentName={activeTournamentName}
+          chessResultsUrl={activeChessResultsUrl}
+          activeRoundNumber={activeRoundNumber}
+          player={selectedPlayer}
+          currentRoundMatch={selectedPlayerCurrentMatch}
+          standingRow={selectedPlayerStandingRow}
+          standingsFedByName={standingsFedByName}
+          standingsFedByStartNumber={standingsFedByStartNumber}
+          loadingStandings={loadingOfficialStandings}
+          hasChessResultsUrl={Boolean(activeChessResultsUrl)}
+          isFavorite={Boolean(selectedPlayer && isPlayerFavorite(selectedPlayer.name))}
+          onToggleFavorite={(name) => toggleFavoritePlayer(name)}
+          onSelectPlayer={(next) => openPlayerSheet(next)}
+          onJumpToBoard={handleJumpToPlayerBoard}
+        />
+      )}
     </div>
   );
 }

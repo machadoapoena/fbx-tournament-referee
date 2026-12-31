@@ -20,12 +20,16 @@ export interface ShowroomMatchSummary {
   tournamentId: string;
   roundNumber: number;
   boardNumber: number;
+  whiteStartNumber?: number;
   whitePlayerName: string;
   whiteTitle?: string;
   whiteRating?: number;
+  whiteFederation?: string;
+  blackStartNumber?: number;
   blackPlayerName: string;
   blackTitle?: string;
   blackRating?: number;
+  blackFederation?: string;
   submittedResult?: string;
   chessResultsResult?: string;
   status: string;
@@ -40,6 +44,9 @@ export interface ShowroomApiResult<T = unknown> {
 const VALID_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const TOURNAMENTS_CACHE_TTL_MS = 60_000;
 const MATCHES_CACHE_TTL_MS = 15_000;
+const LATEST_ROUND_CACHE_TTL_MS = 20_000;
+const PLAYER_HISTORY_CACHE_TTL_MS = 20_000;
+const MAX_PLAYER_HISTORY_CACHE_ENTRIES = 200;
 const FORCE_REFRESH_MIN_INTERVAL_MS = 1_000;
 const FETCH_TIMEOUT_MS = 8_000;
 
@@ -168,6 +175,57 @@ let inFlightTournaments: Promise<ShowroomTournamentSummary[]> | null = null;
 
 const matchesCache = new Map<string, CacheEntry<ShowroomMatchSummary[]>>();
 const inFlightMatches = new Map<string, Promise<ShowroomMatchSummary[]>>();
+const latestRoundCache = new Map<string, CacheEntry<number>>();
+const inFlightLatestRound = new Map<string, Promise<number>>();
+const playerHistoryCache = new Map<string, CacheEntry<ShowroomMatchSummary[]>>();
+const inFlightPlayerHistory = new Map<string, Promise<ShowroomMatchSummary[]>>();
+
+function decodeMatchSummary(
+  doc: FirestoreRestDocument,
+  fallbackTournamentId: string,
+  fallbackRoundNumber = 1,
+): ShowroomMatchSummary {
+  const decoded = decodeDocumentFields(doc);
+  return {
+    id: String(decoded.id || ''),
+    tournamentId: String(decoded.tournamentId || fallbackTournamentId),
+    roundNumber: Number(decoded.roundNumber) || fallbackRoundNumber,
+    boardNumber: Number(decoded.boardNumber) || 0,
+    ...(typeof decoded.whiteStartNumber === 'number' && decoded.whiteStartNumber >= 1
+      ? { whiteStartNumber: decoded.whiteStartNumber }
+      : {}),
+    whitePlayerName: String(decoded.whitePlayerName || ''),
+    ...(typeof decoded.whiteTitle === 'string' && decoded.whiteTitle
+      ? { whiteTitle: decoded.whiteTitle }
+      : {}),
+    ...(typeof decoded.whiteRating === 'number' && decoded.whiteRating > 0
+      ? { whiteRating: decoded.whiteRating }
+      : {}),
+    ...(typeof decoded.whiteFederation === 'string' && decoded.whiteFederation
+      ? { whiteFederation: decoded.whiteFederation }
+      : {}),
+    ...(typeof decoded.blackStartNumber === 'number' && decoded.blackStartNumber >= 1
+      ? { blackStartNumber: decoded.blackStartNumber }
+      : {}),
+    blackPlayerName: String(decoded.blackPlayerName || ''),
+    ...(typeof decoded.blackTitle === 'string' && decoded.blackTitle
+      ? { blackTitle: decoded.blackTitle }
+      : {}),
+    ...(typeof decoded.blackRating === 'number' && decoded.blackRating > 0
+      ? { blackRating: decoded.blackRating }
+      : {}),
+    ...(typeof decoded.blackFederation === 'string' && decoded.blackFederation
+      ? { blackFederation: decoded.blackFederation }
+      : {}),
+    ...(typeof decoded.submittedResult === 'string' && decoded.submittedResult
+      ? { submittedResult: decoded.submittedResult }
+      : {}),
+    ...(typeof decoded.chessResultsResult === 'string' && decoded.chessResultsResult
+      ? { chessResultsResult: decoded.chessResultsResult }
+      : {}),
+    status: String(decoded.status || 'PENDENTE'),
+  };
+}
 
 async function getShowroomTournaments(forceRefresh: boolean): Promise<{
   tournaments: ShowroomTournamentSummary[];
@@ -215,6 +273,17 @@ async function getShowroomTournaments(forceRefresh: boolean): Promise<{
             matchesCache.delete(key);
           }
         }
+        for (const tid of latestRoundCache.keys()) {
+          if (!validIds.has(tid)) {
+            latestRoundCache.delete(tid);
+          }
+        }
+        for (const key of playerHistoryCache.keys()) {
+          const tid = key.split('::')[0];
+          if (!validIds.has(tid)) {
+            playerHistoryCache.delete(key);
+          }
+        }
         tournamentsCache = {
           fetchedAt: ts,
           expiresAt: ts + TOURNAMENTS_CACHE_TTL_MS,
@@ -232,6 +301,68 @@ async function getShowroomTournaments(forceRefresh: boolean): Promise<{
     tournaments: list,
     cached: false,
     fetchedAt: new Date(tournamentsCache?.fetchedAt || Date.now()).toISOString(),
+  };
+}
+
+async function getShowroomLatestRound(
+  tournamentId: string,
+  forceRefresh: boolean,
+): Promise<{
+  roundNumber: number;
+  cached: boolean;
+  fetchedAt: string;
+}> {
+  const now = Date.now();
+  const existing = latestRoundCache.get(tournamentId);
+  const canUseCache =
+    existing &&
+    now < existing.expiresAt &&
+    (!forceRefresh || now - existing.fetchedAt < FORCE_REFRESH_MIN_INTERVAL_MS);
+
+  if (canUseCache && existing) {
+    return {
+      roundNumber: existing.data,
+      cached: true,
+      fetchedAt: new Date(existing.fetchedAt).toISOString(),
+    };
+  }
+
+  let promise = inFlightLatestRound.get(tournamentId);
+  if (!promise) {
+    promise = runFirestoreQuery(`tournaments/${encodeURIComponent(tournamentId)}`, {
+      from: [{ collectionId: 'matches' }],
+      select: { fields: [{ fieldPath: 'roundNumber' }] },
+      orderBy: [{ field: { fieldPath: 'roundNumber' }, direction: 'DESCENDING' }],
+      limit: 1,
+    })
+      .then((docs) => {
+        const firstDoc = docs[0];
+        const decoded = firstDoc ? decodeDocumentFields(firstDoc) : null;
+        const parsed = Number(decoded?.roundNumber);
+        const latest =
+          Number.isInteger(parsed) && parsed >= 1 && parsed <= 50 ? parsed : 1;
+
+        const ts = Date.now();
+        latestRoundCache.set(tournamentId, {
+          fetchedAt: ts,
+          expiresAt: ts + LATEST_ROUND_CACHE_TTL_MS,
+          data: latest,
+        });
+        return latest;
+      })
+      .finally(() => {
+        inFlightLatestRound.delete(tournamentId);
+      });
+
+    inFlightLatestRound.set(tournamentId, promise);
+  }
+
+  const roundNumber = await promise;
+  const entry = latestRoundCache.get(tournamentId);
+  return {
+    roundNumber,
+    cached: false,
+    fetchedAt: new Date(entry?.fetchedAt || Date.now()).toISOString(),
   };
 }
 
@@ -275,36 +406,7 @@ async function getShowroomMatches(
     })
       .then((docs) => {
         const list: ShowroomMatchSummary[] = docs
-          .map((d) => {
-            const decoded = decodeDocumentFields(d);
-            return {
-              id: String(decoded.id || ''),
-              tournamentId: String(decoded.tournamentId || tournamentId),
-              roundNumber: Number(decoded.roundNumber) || roundNumber,
-              boardNumber: Number(decoded.boardNumber) || 0,
-              whitePlayerName: String(decoded.whitePlayerName || ''),
-              ...(typeof decoded.whiteTitle === 'string' && decoded.whiteTitle
-                ? { whiteTitle: decoded.whiteTitle }
-                : {}),
-              ...(typeof decoded.whiteRating === 'number' && decoded.whiteRating > 0
-                ? { whiteRating: decoded.whiteRating }
-                : {}),
-              blackPlayerName: String(decoded.blackPlayerName || ''),
-              ...(typeof decoded.blackTitle === 'string' && decoded.blackTitle
-                ? { blackTitle: decoded.blackTitle }
-                : {}),
-              ...(typeof decoded.blackRating === 'number' && decoded.blackRating > 0
-                ? { blackRating: decoded.blackRating }
-                : {}),
-              ...(typeof decoded.submittedResult === 'string' && decoded.submittedResult
-                ? { submittedResult: decoded.submittedResult }
-                : {}),
-              ...(typeof decoded.chessResultsResult === 'string' && decoded.chessResultsResult
-                ? { chessResultsResult: decoded.chessResultsResult }
-                : {}),
-              status: String(decoded.status || 'PENDENTE'),
-            };
-          })
+          .map((d) => decodeMatchSummary(d, tournamentId, roundNumber))
           .sort((a, b) => a.boardNumber - b.boardNumber);
 
         const ts = Date.now();
@@ -313,6 +415,19 @@ async function getShowroomMatches(
           expiresAt: ts + MATCHES_CACHE_TTL_MS,
           data: list,
         });
+
+        // Opportunistically advance cached latest round when a higher synced round has matches
+        if (list.length > 0) {
+          const cachedLatest = latestRoundCache.get(tournamentId);
+          if (cachedLatest && roundNumber > cachedLatest.data) {
+            latestRoundCache.set(tournamentId, {
+              fetchedAt: ts,
+              expiresAt: ts + LATEST_ROUND_CACHE_TTL_MS,
+              data: roundNumber,
+            });
+          }
+        }
+
         return list;
       })
       .finally(() => {
@@ -331,10 +446,207 @@ async function getShowroomMatches(
   };
 }
 
+async function getShowroomPlayerHistory(
+  tournamentId: string,
+  options: { startNumber?: number; playerName?: string },
+  forceRefresh: boolean,
+): Promise<{
+  startNumber?: number;
+  playerName: string;
+  matches: ShowroomMatchSummary[];
+  cached: boolean;
+  fetchedAt: string;
+}> {
+  const startNumber =
+    typeof options.startNumber === 'number' &&
+    Number.isInteger(options.startNumber) &&
+    options.startNumber >= 1 &&
+    options.startNumber <= 5000
+      ? options.startNumber
+      : undefined;
+  const trimmedName = (options.playerName || '').trim();
+  const cacheKey = startNumber
+    ? `${tournamentId}::snr:${startNumber}::${trimmedName.toLowerCase()}`
+    : `${tournamentId}::name:${trimmedName.toLowerCase()}`;
+  const now = Date.now();
+  const existing = playerHistoryCache.get(cacheKey);
+  const canUseCache =
+    existing &&
+    now < existing.expiresAt &&
+    (!forceRefresh || now - existing.fetchedAt < FORCE_REFRESH_MIN_INTERVAL_MS);
+
+  if (canUseCache && existing) {
+    return {
+      ...(startNumber ? { startNumber } : {}),
+      playerName: trimmedName,
+      matches: existing.data,
+      cached: true,
+      fetchedAt: new Date(existing.fetchedAt).toISOString(),
+    };
+  }
+
+  let promise = inFlightPlayerHistory.get(cacheKey);
+  if (!promise) {
+    const parentPath = `tournaments/${encodeURIComponent(tournamentId)}`;
+    const queryByStartNumber = (snr: number) =>
+      Promise.all([
+        runFirestoreQuery(parentPath, {
+          from: [{ collectionId: 'matches' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'whiteStartNumber' },
+              op: 'EQUAL',
+              value: { integerValue: String(snr) },
+            },
+          },
+          limit: 60,
+        }),
+        runFirestoreQuery(parentPath, {
+          from: [{ collectionId: 'matches' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'blackStartNumber' },
+              op: 'EQUAL',
+              value: { integerValue: String(snr) },
+            },
+          },
+          limit: 60,
+        }),
+      ]);
+
+    const queryByExactName = (candidate: string) =>
+      Promise.all([
+        runFirestoreQuery(parentPath, {
+          from: [{ collectionId: 'matches' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'whitePlayerName' },
+              op: 'EQUAL',
+              value: { stringValue: candidate },
+            },
+          },
+          limit: 60,
+        }),
+        runFirestoreQuery(parentPath, {
+          from: [{ collectionId: 'matches' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'blackPlayerName' },
+              op: 'EQUAL',
+              value: { stringValue: candidate },
+            },
+          },
+          limit: 60,
+        }),
+      ]);
+
+    const buildFallbackCandidates = (name: string): string[] => {
+      if (name.includes(',')) {
+        return [name.replace(/,\s*/g, ' ').replace(/\s+/g, ' ').trim()];
+      }
+      const parts = name.split(/\s+/).filter(Boolean);
+      if (parts.length < 2) return [];
+      const variants: string[] = [`${parts[0]}, ${parts.slice(1).join(' ')}`];
+      if (parts.length >= 3) {
+        variants.push(`${parts.slice(0, 2).join(' ')}, ${parts.slice(2).join(' ')}`);
+      }
+      return variants;
+    };
+
+    promise = (async () => {
+      const byId = new Map<string, ShowroomMatchSummary>();
+      const addDocs = (docs: FirestoreRestDocument[]) => {
+        for (const doc of docs) {
+          const item = decodeMatchSummary(doc, tournamentId, 1);
+          if (item.id) {
+            byId.set(item.id, item);
+          }
+        }
+      };
+
+      // Primary: exact unique SNo (startNumber) lookup
+      if (startNumber) {
+        const [whiteSnrDocs, blackSnrDocs] = await queryByStartNumber(startNumber);
+        addDocs([...whiteSnrDocs, ...blackSnrDocs]);
+      }
+
+      // Backward-compatible fallback for older synced rounds / Excel imports lacking startNumber
+      if (trimmedName) {
+        let [whiteDocs, blackDocs] = await queryByExactName(trimmedName);
+        if (whiteDocs.length === 0 && blackDocs.length === 0) {
+          const fallbacks = buildFallbackCandidates(trimmedName);
+          if (fallbacks.length > 0) {
+            const fallbackResults = await Promise.all(
+              fallbacks.map((variant) => queryByExactName(variant)),
+            );
+            for (const [wDocs, bDocs] of fallbackResults) {
+              if (wDocs.length > 0 || bDocs.length > 0) {
+                whiteDocs = [...whiteDocs, ...wDocs];
+                blackDocs = [...blackDocs, ...bDocs];
+              }
+            }
+          }
+        }
+        // Only merge name-matched docs that don't belong to a different startNumber (protects homonyms!)
+        for (const doc of [...whiteDocs, ...blackDocs]) {
+          const item = decodeMatchSummary(doc, tournamentId, 1);
+          if (!item.id || byId.has(item.id)) continue;
+          if (startNumber) {
+            const isWhiteSnrConflict =
+              item.whiteStartNumber !== undefined &&
+              item.whiteStartNumber !== startNumber &&
+              item.blackStartNumber !== startNumber;
+            const isBlackSnrConflict =
+              item.blackStartNumber !== undefined &&
+              item.blackStartNumber !== startNumber &&
+              item.whiteStartNumber !== startNumber;
+            if (isWhiteSnrConflict && isBlackSnrConflict) continue;
+          }
+          byId.set(item.id, item);
+        }
+      }
+
+      const list = Array.from(byId.values()).sort(
+        (a, b) => a.roundNumber - b.roundNumber || a.boardNumber - b.boardNumber,
+      );
+
+      const ts = Date.now();
+      if (playerHistoryCache.size >= MAX_PLAYER_HISTORY_CACHE_ENTRIES) {
+        const oldestKey = playerHistoryCache.keys().next().value;
+        if (oldestKey) {
+          playerHistoryCache.delete(oldestKey);
+        }
+      }
+      playerHistoryCache.set(cacheKey, {
+        fetchedAt: ts,
+        expiresAt: ts + PLAYER_HISTORY_CACHE_TTL_MS,
+        data: list,
+      });
+      return list;
+    })().finally(() => {
+      inFlightPlayerHistory.delete(cacheKey);
+    });
+
+    inFlightPlayerHistory.set(cacheKey, promise);
+  }
+
+  const matches = await promise;
+  const entry = playerHistoryCache.get(cacheKey);
+  return {
+    ...(startNumber ? { startNumber } : {}),
+    playerName: trimmedName,
+    matches,
+    cached: false,
+    fetchedAt: new Date(entry?.fetchedAt || Date.now()).toISOString(),
+  };
+}
+
 export async function handleShowroomRequest(params: {
   type?: unknown;
   tournamentId?: unknown;
   roundNumber?: unknown;
+  playerName?: unknown;
+  startNumber?: unknown;
   forceRefresh?: unknown;
 }): Promise<ShowroomApiResult> {
   const type = typeof params.type === 'string' ? params.type.trim() : '';
@@ -355,10 +667,9 @@ export async function handleShowroomRequest(params: {
       };
     }
 
-    if (type === 'matches') {
+    if (type === 'latest-round') {
       const tournamentId =
         typeof params.tournamentId === 'string' ? params.tournamentId.trim() : '';
-      const roundNumber = Number(params.roundNumber);
 
       if (!VALID_ID_REGEX.test(tournamentId)) {
         return {
@@ -368,7 +679,39 @@ export async function handleShowroomRequest(params: {
         };
       }
 
-      if (!Number.isInteger(roundNumber) || roundNumber < 1 || roundNumber > 50) {
+      const payload = await getShowroomLatestRound(tournamentId, forceRefresh);
+      return {
+        status: 200,
+        cacheControl: forceRefresh
+          ? 'no-store'
+          : 'public, s-maxage=20, stale-while-revalidate=40',
+        body: payload,
+      };
+    }
+
+    if (type === 'matches') {
+      const tournamentId =
+        typeof params.tournamentId === 'string' ? params.tournamentId.trim() : '';
+      const rawRound =
+        typeof params.roundNumber === 'string'
+          ? params.roundNumber.trim().toLowerCase()
+          : params.roundNumber;
+
+      if (!VALID_ID_REGEX.test(tournamentId)) {
+        return {
+          status: 400,
+          cacheControl: 'no-store',
+          body: { error: 'Identificador de torneio inválido.' },
+        };
+      }
+
+      const isLatestRequest = rawRound === 'latest' || rawRound === 'auto';
+      let roundNumber = Number(rawRound);
+
+      if (isLatestRequest) {
+        const latest = await getShowroomLatestRound(tournamentId, forceRefresh);
+        roundNumber = latest.roundNumber;
+      } else if (!Number.isInteger(roundNumber) || roundNumber < 1 || roundNumber > 50) {
         return {
           status: 400,
           cacheControl: 'no-store',
@@ -382,6 +725,51 @@ export async function handleShowroomRequest(params: {
         cacheControl: forceRefresh
           ? 'no-store'
           : 'public, s-maxage=15, stale-while-revalidate=30',
+        body: {
+          roundNumber,
+          autoDetected: isLatestRequest,
+          ...payload,
+        },
+      };
+    }
+
+    if (type === 'player-history') {
+      const tournamentId =
+        typeof params.tournamentId === 'string' ? params.tournamentId.trim() : '';
+      const playerName =
+        typeof params.playerName === 'string' ? params.playerName.trim() : '';
+      const rawStartNumber = Number(params.startNumber);
+      const startNumber =
+        Number.isInteger(rawStartNumber) && rawStartNumber >= 1 && rawStartNumber <= 5000
+          ? rawStartNumber
+          : undefined;
+
+      if (!VALID_ID_REGEX.test(tournamentId)) {
+        return {
+          status: 400,
+          cacheControl: 'no-store',
+          body: { error: 'Identificador de torneio inválido.' },
+        };
+      }
+
+      if (!startNumber && (!playerName || playerName.length > 160)) {
+        return {
+          status: 400,
+          cacheControl: 'no-store',
+          body: { error: 'Informe um número inicial (SNo) ou nome de jogador válido.' },
+        };
+      }
+
+      const payload = await getShowroomPlayerHistory(
+        tournamentId,
+        { startNumber, playerName },
+        forceRefresh,
+      );
+      return {
+        status: 200,
+        cacheControl: forceRefresh
+          ? 'no-store'
+          : 'public, s-maxage=20, stale-while-revalidate=40',
         body: payload,
       };
     }
@@ -389,7 +777,10 @@ export async function handleShowroomRequest(params: {
     return {
       status: 400,
       cacheControl: 'no-store',
-      body: { error: 'Parâmetro "type" inválido. Utilize "tournaments" ou "matches".' },
+      body: {
+        error:
+          'Parâmetro "type" inválido. Utilize "tournaments", "matches", "latest-round" ou "player-history".',
+      },
     };
   } catch (err) {
     return {

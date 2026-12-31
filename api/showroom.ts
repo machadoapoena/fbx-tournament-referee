@@ -26,6 +26,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     type: firstParam(req.query?.type),
     tournamentId: firstParam(req.query?.tournamentId),
     roundNumber: firstParam(req.query?.roundNumber),
+    playerName: firstParam(req.query?.playerName),
+    startNumber: firstParam(req.query?.startNumber),
     forceRefresh: firstParam(req.query?.forceRefresh),
   });
 

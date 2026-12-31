@@ -17,7 +17,11 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { lazyWithRetry } from '../lib/pwaRecovery';
-import { clearShowroomUrlParam, getInitialShowroomTournamentId } from '../lib/showroomUrl';
+import {
+  clearShowroomUrlParam,
+  getInitialShowroomConfig,
+  type ShowroomUrlConfig,
+} from '../lib/showroomUrl';
 import { PWAInstallButton } from './PWAInstallButton';
 
 const ShowroomModal = lazyWithRetry(() =>
@@ -78,11 +82,11 @@ export function LoginView() {
   const [showProviderGuide, setShowProviderGuide] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [logoError, setLogoError] = useState(false);
-  const [directShowroomId, setDirectShowroomId] = useState<string>(() =>
-    getInitialShowroomTournamentId(),
+  const [directShowroomConfig, setDirectShowroomConfig] = useState<ShowroomUrlConfig>(() =>
+    getInitialShowroomConfig(),
   );
   const [showroomOpen, setShowroomOpen] = useState<boolean>(() =>
-    Boolean(getInitialShowroomTournamentId()),
+    Boolean(getInitialShowroomConfig().tournamentId),
   );
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
@@ -585,11 +589,13 @@ export function LoginView() {
             open={showroomOpen}
             onClose={() => {
               setShowroomOpen(false);
-              setDirectShowroomId('');
+              setDirectShowroomConfig({ tournamentId: '' });
               clearShowroomUrlParam();
             }}
             allowSelection
-            initialTournamentId={directShowroomId || undefined}
+            initialTournamentId={directShowroomConfig.tournamentId || undefined}
+            initialRoundNumber={directShowroomConfig.roundNumber}
+            initialTab={directShowroomConfig.tab}
           />
         </Suspense>
       )}

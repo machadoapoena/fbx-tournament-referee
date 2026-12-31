@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, QrCode, X } from 'lucide-react';
 import { buildShowroomPublicUrl } from '../lib/showroomUrl';
 import type { TournamentRecord } from '../types/chessArbiter';
@@ -7,14 +7,52 @@ interface ShowroomQrModalProps {
   open: boolean;
   onClose: () => void;
   tournament: TournamentRecord | null;
+  currentRound?: number;
 }
 
-export function ShowroomQrModal({ open, onClose, tournament }: ShowroomQrModalProps) {
+type QrLinkTarget = 'AUTO' | 'ROUND' | 'STANDINGS';
+
+export function ShowroomQrModal({
+  open,
+  onClose,
+  tournament,
+  currentRound,
+}: ShowroomQrModalProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [qrError, setQrError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [linkTarget, setLinkTarget] = useState<QrLinkTarget>('AUTO');
+  const [fixedRound, setFixedRound] = useState<number>(() => Math.max(1, currentRound || 1));
 
-  const publicUrl = tournament ? buildShowroomPublicUrl(tournament.id) : '';
+  const maxRounds = Math.max(tournament?.roundsCount || 6, 1);
+
+  const roundOptions = useMemo(
+    () => Array.from({ length: maxRounds }, (_, idx) => idx + 1),
+    [maxRounds],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setLinkTarget('AUTO');
+    const initial = Math.min(Math.max(1, currentRound || 1), maxRounds);
+    setFixedRound(initial);
+    setCopied(false);
+  }, [open, tournament?.id, currentRound, maxRounds]);
+
+  const publicUrl = useMemo(() => {
+    if (!tournament) return '';
+    if (linkTarget === 'ROUND') {
+      return buildShowroomPublicUrl(tournament.id, { roundNumber: fixedRound });
+    }
+    if (linkTarget === 'STANDINGS') {
+      return buildShowroomPublicUrl(tournament.id, { tab: 'STANDINGS' });
+    }
+    return buildShowroomPublicUrl(tournament.id);
+  }, [tournament, linkTarget, fixedRound]);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [publicUrl]);
 
   useEffect(() => {
     if (!open || !publicUrl) {
@@ -84,6 +122,13 @@ export function ShowroomQrModal({ open, onClose, tournament }: ShowroomQrModalPr
     }
   };
 
+  const helperText =
+    linkTarget === 'ROUND'
+      ? `Abre diretamente na Rodada ${fixedRound} deste torneio, ideal para compartilhar após o emparceiramento.`
+      : linkTarget === 'STANDINGS'
+        ? 'Abre diretamente na aba de Classificação oficial deste torneio, sem precisar fazer login.'
+        : 'Abre automaticamente na rodada mais recente do torneio. Ideal para imprimir e manter o mesmo QR durante todo o evento.';
+
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
@@ -126,6 +171,61 @@ export function ShowroomQrModal({ open, onClose, tournament }: ShowroomQrModalPr
         </div>
 
         <div className="p-5 space-y-4">
+          {/* Destination selector */}
+          <div className="space-y-2">
+            <div
+              role="radiogroup"
+              aria-label="Destino do link do Showroom"
+              className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+            >
+              {(
+                [
+                  { id: 'AUTO', label: 'Rodada atual' },
+                  { id: 'ROUND', label: 'Rodada fixa' },
+                  { id: 'STANDINGS', label: 'Classificação' },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={linkTarget === option.id}
+                  onClick={() => setLinkTarget(option.id)}
+                  className={`min-h-[34px] px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer truncate ${
+                    linkTarget === option.id
+                      ? 'bg-[#0F1E36] text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+
+            {linkTarget === 'ROUND' && (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <label
+                  htmlFor="qr-fixed-round"
+                  className="text-xs font-medium text-slate-600 dark:text-slate-300"
+                >
+                  Abrir direto na rodada:
+                </label>
+                <select
+                  id="qr-fixed-round"
+                  value={fixedRound}
+                  onChange={(e) => setFixedRound(Number(e.target.value))}
+                  className="min-h-[32px] px-2.5 py-1 text-xs font-mono font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-slate-200"
+                >
+                  {roundOptions.map((r) => (
+                    <option key={r} value={r}>
+                      Rodada {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
           <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center justify-center">
             {qrError ? (
               <p className="text-xs text-red-600 text-center py-8">{qrError}</p>
@@ -133,16 +233,15 @@ export function ShowroomQrModal({ open, onClose, tournament }: ShowroomQrModalPr
               <img
                 src={qrDataUrl}
                 alt={`QR Code do Showroom de ${tournament.name}`}
-                className="w-56 h-56 object-contain"
+                className="w-52 h-52 object-contain"
               />
             ) : (
-              <div className="w-56 h-56 bg-slate-100 rounded-lg animate-pulse" />
+              <div className="w-52 h-52 bg-slate-100 rounded-lg animate-pulse" />
             )}
           </div>
 
           <p className="text-xs text-center text-slate-600 dark:text-slate-400 leading-relaxed">
-            Jogadores e acompanhantes podem escanear este QR Code ou abrir o link para acompanhar
-            mesas e classificação ao vivo sem fazer login.
+            {helperText}
           </p>
 
           <div className="flex items-center gap-2">
