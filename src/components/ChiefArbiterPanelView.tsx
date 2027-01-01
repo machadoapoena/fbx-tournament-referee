@@ -14,6 +14,7 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  BarChart3,
   Bell,
   BellRing,
   Check,
@@ -78,6 +79,7 @@ import { ChessPawnIcon } from './ChessEmblem';
 import { FederationBadge } from './FederationBadge';
 import { NotifyArbiterModal } from './NotifyArbiterModal';
 import { PlayerOutcomeTag } from './PlayerOutcomeTag';
+import { RoundStatsModal } from './RoundStatsModal';
 import { TvBannerModal } from './TvBannerModal';
 
 const ChessResultsCompareModal = lazy(() =>
@@ -219,6 +221,7 @@ export function ChiefArbiterPanelView({
   const [safeBatchModalOpen, setSafeBatchModalOpen] = useState(false);
   const [showroomOpen, setShowroomOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [statsModalOpen, setStatsModalOpen] = useState(false);
   const [tvBannerModalOpen, setTvBannerModalOpen] = useState(false);
   const [currentTvBanner, setCurrentTvBanner] = useState<TvBannerRecord | null>(null);
   const [crCompareOpen, setCrCompareOpen] = useState(false);
@@ -1731,6 +1734,15 @@ export function ChiefArbiterPanelView({
                       }`}
                     />
                   )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatsModalOpen(true)}
+                  aria-label="Abrir estatísticas da rodada"
+                  title="Estatísticas rápidas da rodada"
+                  className="min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-[34px] inline-flex items-center justify-center text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors cursor-pointer shrink-0"
+                >
+                  <BarChart3 className="w-4 h-4 shrink-0" />
                 </button>
                 <button
                   type="button"
@@ -3518,6 +3530,15 @@ export function ChiefArbiterPanelView({
           userUid={user.uid}
           onClose={() => setTvBannerModalOpen(false)}
           onSaved={(msg) => setFeedback({ type: 'success', text: msg })}
+        />
+      )}
+      {selectedTournament && (
+        <RoundStatsModal
+          open={statsModalOpen}
+          tournamentName={selectedTournament.name}
+          roundNumber={selectedRound}
+          matches={matches}
+          onClose={() => setStatsModalOpen(false)}
         />
       )}
       {queueReviewOpen && (
