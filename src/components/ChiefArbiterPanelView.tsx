@@ -32,6 +32,7 @@ import {
   LayoutGrid,
   List,
   ListChecks,
+  Megaphone,
   MinusCircle,
   MonitorPlay,
   Printer,
@@ -71,11 +72,13 @@ import {
   type MatchRecord,
   type MatchStatus,
   type RoundRecord,
+  type TvBannerRecord,
 } from '../types/chessArbiter';
 import { ChessPawnIcon } from './ChessEmblem';
 import { FederationBadge } from './FederationBadge';
 import { NotifyArbiterModal } from './NotifyArbiterModal';
 import { PlayerOutcomeTag } from './PlayerOutcomeTag';
+import { TvBannerModal } from './TvBannerModal';
 
 const ChessResultsCompareModal = lazy(() =>
   import('./ChessResultsCompareModal').then((m) => ({ default: m.ChessResultsCompareModal })),
@@ -216,6 +219,8 @@ export function ChiefArbiterPanelView({
   const [safeBatchModalOpen, setSafeBatchModalOpen] = useState(false);
   const [showroomOpen, setShowroomOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [tvBannerModalOpen, setTvBannerModalOpen] = useState(false);
+  const [currentTvBanner, setCurrentTvBanner] = useState<TvBannerRecord | null>(null);
   const [crCompareOpen, setCrCompareOpen] = useState(false);
   const [finalizeModalOpen, setFinalizeModalOpen] = useState(false);
   const [finalizeCrStatus, setFinalizeCrStatus] = useState<'idle' | 'loading' | 'done' | 'error'>(
@@ -602,6 +607,31 @@ export function ChiefArbiterPanelView({
       },
       () => {
         setActiveAlerts([]);
+      },
+    );
+
+    return unsubscribe;
+  }, [authReady, user, canVerify, selectedTournamentId]);
+
+  // Real-time listener for the live TV Mode top announcement banner
+  useEffect(() => {
+    if (!authReady || !user || !canVerify || !selectedTournamentId) {
+      setCurrentTvBanner(null);
+      return;
+    }
+
+    const bannerRef = doc(db, 'tournaments', selectedTournamentId, 'tv_banner', 'current');
+    const unsubscribe = onSnapshot(
+      bannerRef,
+      (snap) => {
+        if (!snap.exists()) {
+          setCurrentTvBanner(null);
+          return;
+        }
+        setCurrentTvBanner(snap.data() as TvBannerRecord);
+      },
+      () => {
+        setCurrentTvBanner(null);
       },
     );
 
@@ -1631,7 +1661,7 @@ export function ChiefArbiterPanelView({
       {/* Selector & Round Completion Progress */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-          <div className="md:col-span-6">
+          <div className="md:col-span-5">
             <select
               disabled={tournaments.length === 0}
               value={selectedTournamentId}
@@ -1667,24 +1697,52 @@ export function ChiefArbiterPanelView({
             </select>
           </div>
 
-          <div className="md:col-span-3 flex items-center justify-between md:justify-end gap-2.5 text-xs text-slate-500 dark:text-slate-400">
-            <span>
+          <div className="md:col-span-4 flex items-center justify-between md:justify-end gap-2.5 text-xs text-slate-500 dark:text-slate-400">
+            <span className="truncate">
               Situação:{' '}
               <strong className="text-slate-900 dark:text-slate-100">
                 {roundMeta ? ROUND_STATUS_LABELS[roundMeta.status] : 'Não sincronizada'}
               </strong>
             </span>
             {selectedTournament && (
-              <button
-                type="button"
-                onClick={() => setQrModalOpen(true)}
-                aria-label="QR Code e link público do Showroom"
-                title="QR Code e link público do Showroom"
-                className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors cursor-pointer shrink-0"
-              >
-                <QrCode className="w-3.5 h-3.5" />
-                <span>QR</span>
-              </button>
+              <div className="inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setTvBannerModalOpen(true)}
+                  aria-label="Publicar ou editar recado ao vivo na TV"
+                  title={
+                    currentTvBanner?.active
+                      ? `Recado ativo na TV: ${currentTvBanner.message}`
+                      : 'Publicar recado ao vivo no topo do Modo TV'
+                  }
+                  className={`relative min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-[34px] inline-flex items-center justify-center border rounded-lg transition-colors cursor-pointer shrink-0 ${
+                    currentTvBanner?.active
+                      ? currentTvBanner.tone === 'WARNING'
+                        ? 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-950/70 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700'
+                        : 'bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/50 dark:hover:bg-sky-950/70 text-sky-800 dark:text-sky-200 border-sky-300 dark:border-sky-700'
+                      : 'text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <Megaphone className="w-4 h-4 shrink-0" />
+                  {currentTvBanner?.active && (
+                    <span
+                      className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-slate-900 animate-pulse ${
+                        currentTvBanner.tone === 'WARNING' ? 'bg-amber-500' : 'bg-sky-500'
+                      }`}
+                    />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrModalOpen(true)}
+                  aria-label="QR Code e link público do Showroom"
+                  title="QR Code e link público do Showroom"
+                  className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors cursor-pointer shrink-0"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>QR</span>
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -3449,6 +3507,18 @@ export function ChiefArbiterPanelView({
             currentRound={selectedRound}
           />
         </Suspense>
+      )}
+      {selectedTournament && user && (
+        <TvBannerModal
+          open={tvBannerModalOpen}
+          tournamentId={selectedTournament.id}
+          tournamentName={selectedTournament.name}
+          currentBanner={currentTvBanner}
+          profile={profile}
+          userUid={user.uid}
+          onClose={() => setTvBannerModalOpen(false)}
+          onSaved={(msg) => setFeedback({ type: 'success', text: msg })}
+        />
       )}
       {queueReviewOpen && (
         <Suspense fallback={null}>

@@ -33,3 +33,27 @@
   }
 }
 
+@keyframes tv-ticker-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.tv-ticker-track {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+  animation: tv-ticker-marquee var(--tv-ticker-duration, 24s) linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-ticker-track {
+    animation: none;
+  }
+}
+
+

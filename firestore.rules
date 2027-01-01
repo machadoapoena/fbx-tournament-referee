@@ -318,6 +318,22 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTvBanner(data, tournamentId) {
+      return data.keys().hasAll([
+          'tournamentId', 'message', 'tone', 'active', 'updatedBy', 'updatedByName', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tournamentId', 'message', 'tone', 'active', 'updatedBy', 'updatedByName', 'updatedAt'
+        ])
+        && data.tournamentId == tournamentId
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 240
+        && data.tone in ['INFO', 'WARNING']
+        && data.active is bool
+        && isValidId(data.updatedBy)
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
     // Validation Blueprints
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
@@ -759,6 +775,40 @@ service cloud.firestore {
           && isValidId(tournamentId)
           && isValidId(alertId)
           && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+      }
+
+      // Subcollection: tv_banner (Live top announcement banner for Showroom TV Mode)
+      match /tv_banner/{bannerId} {
+        allow get: if isValidId(tournamentId) && bannerId == 'current';
+        allow list: if false;
+
+        allow create: if isVerified()
+          && isValidId(tournamentId)
+          && bannerId == 'current'
+          && isValidTvBanner(incoming(), tournamentId)
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && isAdminOrChief();
+
+        allow update: if isVerified()
+          && isValidId(tournamentId)
+          && bannerId == 'current'
+          && isValidTvBanner(incoming(), tournamentId)
+          && incoming().tournamentId == existing().tournamentId
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'message', 'tone', 'active', 'updatedBy', 'updatedByName', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && isAdminOrChief();
+
+        allow delete: if isVerified()
+          && isValidId(tournamentId)
+          && bannerId == 'current'
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && isAdminOrChief();
       }
     }
 

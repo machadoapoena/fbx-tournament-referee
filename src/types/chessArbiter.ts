@@ -314,6 +314,18 @@ export interface BoardAlertRecord {
   updatedAt?: unknown;
 }
 
+export type TvBannerTone = 'INFO' | 'WARNING';
+
+export interface TvBannerRecord {
+  tournamentId: string;
+  message: string;
+  tone: TvBannerTone;
+  active: boolean;
+  updatedBy: string;
+  updatedByName: string;
+  updatedAt?: unknown;
+}
+
 export const ROLE_LABELS: Record<UserRole, string> = {
   ADMINISTRADOR: 'Administrador',
   ARBITRO_PRINCIPAL: 'Árbitro Principal',

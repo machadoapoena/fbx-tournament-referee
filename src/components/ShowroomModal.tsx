@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
+  doc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   where,
@@ -23,6 +25,7 @@ import {
   Link2,
   List,
   Maximize2,
+  Megaphone,
   Minimize2,
   MinusCircle,
   MonitorPlay,
@@ -48,6 +51,7 @@ import {
   type ImportedStandingsResponse,
   type MatchRecord,
   type TournamentRecord,
+  type TvBannerRecord,
 } from '../types/chessArbiter';
 import { ChessPawnIcon } from './ChessEmblem';
 import { FederationBadge } from './FederationBadge';
@@ -157,9 +161,13 @@ export function ShowroomModal({
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [tvAutoRotateTabs, setTvAutoRotateTabs] = useState(false);
+  const [tvBoardsAutoScrollPaused, setTvBoardsAutoScrollPaused] = useState(false);
+  const [tvControlsHidden, setTvControlsHidden] = useState(false);
   const [tvWakeLockEnabled, setTvWakeLockEnabled] = useState(true);
   const [tvAlertsEnabled, setTvAlertsEnabled] = useState(true);
   const [tvAlertQueue, setTvAlertQueue] = useState<TvResultAlert[]>([]);
+  const [tvBanner, setTvBanner] = useState<TvBannerRecord | null>(null);
+  const [tvBannerShouldMarquee, setTvBannerShouldMarquee] = useState(false);
   const [showTvQr, setShowTvQr] = useState(true);
   const [tvQrDataUrl, setTvQrDataUrl] = useState('');
   const [boardSearch, setBoardSearch] = useState('');
@@ -171,6 +179,8 @@ export function ShowroomModal({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const boardListScrollRef = useRef<HTMLDivElement | null>(null);
+  const tvBannerViewportRef = useRef<HTMLDivElement | null>(null);
+  const tvBannerMeasureRef = useRef<HTMLSpanElement | null>(null);
   const nativeFullscreenRef = useRef(false);
   const seenApprovedContextRef = useRef<{
     key: string;
@@ -496,6 +506,61 @@ export function ShowroomModal({
     ? selectedTournament?.name || 'Torneio'
     : externalTournamentName || 'Torneio';
   const activeRoundNumber = allowSelection ? selectedRound : externalRoundNumber;
+
+  // Real-time live announcement banner subscription (active ONLY in TV Mode — zero reads for phone spectators)
+  useEffect(() => {
+    if (!open || !isTvMode || !activeTournamentId) {
+      setTvBanner(null);
+      return;
+    }
+
+    const bannerRef = doc(db, 'tournaments', activeTournamentId, 'tv_banner', 'current');
+    const unsubscribe = onSnapshot(
+      bannerRef,
+      (snap) => {
+        if (!snap.exists()) {
+          setTvBanner(null);
+          return;
+        }
+        const data = snap.data() as TvBannerRecord;
+        setTvBanner(data.active && data.message?.trim() ? data : null);
+      },
+      () => {
+        setTvBanner(null);
+      },
+    );
+
+    return unsubscribe;
+  }, [open, isTvMode, activeTournamentId]);
+
+  // Measure whether the live TV announcement overflows available width to toggle smooth marquee ticker
+  useEffect(() => {
+    if (!open || !isTvMode || !tvBanner?.message) {
+      setTvBannerShouldMarquee(false);
+      return;
+    }
+
+    const checkOverflow = () => {
+      const viewport = tvBannerViewportRef.current;
+      const measure = tvBannerMeasureRef.current;
+      if (!viewport || !measure) return;
+      setTvBannerShouldMarquee(measure.offsetWidth > viewport.clientWidth - 8);
+    };
+
+    const rafId = window.requestAnimationFrame(checkOverflow);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && tvBannerViewportRef.current) {
+      observer = new ResizeObserver(checkOverflow);
+      observer.observe(tvBannerViewportRef.current);
+    }
+    window.addEventListener('resize', checkOverflow);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      window.removeEventListener('resize', checkOverflow);
+    };
+  }, [open, isTvMode, tvBanner?.message]);
 
   // Load/save spectator favorite players locally per tournament (0 Firestore reads/writes)
   useEffect(() => {
@@ -1225,6 +1290,186 @@ export function ShowroomModal({
     return () => window.clearTimeout(timer);
   }, [open, isTvMode, tvAutoRotateTabs, viewTab]);
 
+  // TV Mode clean kiosk mode: auto-hide controls & cursor after 6s without mouse/keyboard activity
+  useEffect(() => {
+    if (!open || !isTvMode) {
+      setTvControlsHidden(false);
+      return;
+    }
+
+    const TV_IDLE_HIDE_MS = 6000;
+    let idleTimer: number | null = null;
+    let isHiddenLocal = false;
+    let lastResetAt = 0;
+
+    const scheduleHide = () => {
+      if (idleTimer !== null) {
+        window.clearTimeout(idleTimer);
+      }
+      lastResetAt = Date.now();
+      idleTimer = window.setTimeout(() => {
+        const activeTag = document.activeElement?.tagName;
+        if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+          return;
+        }
+        isHiddenLocal = true;
+        setTvControlsHidden(true);
+      }, TV_IDLE_HIDE_MS);
+    };
+
+    const handleUserActivity = () => {
+      if (isHiddenLocal) {
+        isHiddenLocal = false;
+        setTvControlsHidden(false);
+        scheduleHide();
+        return;
+      }
+      if (Date.now() - lastResetAt > 250) {
+        scheduleHide();
+      }
+    };
+
+    const handleFocusOut = () => {
+      scheduleHide();
+    };
+
+    setTvControlsHidden(false);
+    scheduleHide();
+
+    window.addEventListener('mousemove', handleUserActivity, { passive: true });
+    window.addEventListener('mousedown', handleUserActivity, { passive: true });
+    window.addEventListener('pointerdown', handleUserActivity, { passive: true });
+    window.addEventListener('touchstart', handleUserActivity, { passive: true });
+    window.addEventListener('keydown', handleUserActivity);
+    window.addEventListener('focusout', handleFocusOut);
+
+    return () => {
+      if (idleTimer !== null) {
+        window.clearTimeout(idleTimer);
+      }
+      window.removeEventListener('mousemove', handleUserActivity);
+      window.removeEventListener('mousedown', handleUserActivity);
+      window.removeEventListener('pointerdown', handleUserActivity);
+      window.removeEventListener('touchstart', handleUserActivity);
+      window.removeEventListener('keydown', handleUserActivity);
+      window.removeEventListener('focusout', handleFocusOut);
+    };
+  }, [open, isTvMode]);
+
+  // TV Mode smooth auto-scroll through the boards Grid/List from top to bottom
+  useEffect(() => {
+    if (!open || !isTvMode || viewTab !== 'BOARDS') return;
+    if (allowSelection && (loadingTournaments || loadingMatches)) return;
+    if (loadError || filteredBoardMatches.length === 0) return;
+    if (tvBoardsAutoScrollPaused) return;
+
+    const el = boardListScrollRef.current;
+    if (!el) return;
+
+    const TOP_PAUSE_MS = 3000;
+    const BOTTOM_PAUSE_MS = 3000;
+    const MANUAL_HOLD_MS = 2200;
+    const SCROLL_SPEED_PX_PER_SEC = 34;
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let virtualTop = el.scrollTop;
+    let lastAppliedScrollTop = el.scrollTop;
+    let phase: 'TOP_PAUSE' | 'SCROLLING' | 'BOTTOM_PAUSE' =
+      el.scrollTop <= 4 ? 'TOP_PAUSE' : 'SCROLLING';
+    let phaseElapsedMs = 0;
+    let manualHoldMs = 0;
+
+    const step = (now: number) => {
+      const dtMs = Math.min(100, Math.max(0, now - lastTime));
+      lastTime = now;
+
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (maxScroll <= 4) {
+        rafId = window.requestAnimationFrame(step);
+        return;
+      }
+
+      if (phase === 'TOP_PAUSE') {
+        if (el.scrollTop > 4) {
+          phase = 'SCROLLING';
+          virtualTop = el.scrollTop;
+          lastAppliedScrollTop = el.scrollTop;
+          phaseElapsedMs = 0;
+          manualHoldMs = MANUAL_HOLD_MS;
+        } else {
+          phaseElapsedMs += dtMs;
+          if (phaseElapsedMs >= TOP_PAUSE_MS) {
+            phase = 'SCROLLING';
+            virtualTop = el.scrollTop;
+            lastAppliedScrollTop = el.scrollTop;
+            phaseElapsedMs = 0;
+          }
+        }
+      } else if (phase === 'SCROLLING') {
+        // Respect manual wheel/touch scrolling smoothly with a brief hold
+        if (Math.abs(el.scrollTop - lastAppliedScrollTop) > 4) {
+          virtualTop = el.scrollTop;
+          lastAppliedScrollTop = el.scrollTop;
+          if (el.scrollTop <= 4) {
+            phase = 'TOP_PAUSE';
+            phaseElapsedMs = 0;
+            manualHoldMs = 0;
+          } else {
+            manualHoldMs = MANUAL_HOLD_MS;
+          }
+        } else if (manualHoldMs > 0) {
+          manualHoldMs = Math.max(0, manualHoldMs - dtMs);
+        } else {
+          virtualTop = Math.min(maxScroll, virtualTop + (SCROLL_SPEED_PX_PER_SEC * dtMs) / 1000);
+          el.scrollTop = virtualTop;
+          lastAppliedScrollTop = el.scrollTop;
+
+          if (virtualTop >= maxScroll - 1 || el.scrollTop >= maxScroll - 1) {
+            phase = 'BOTTOM_PAUSE';
+            phaseElapsedMs = 0;
+          }
+        }
+      } else if (phase === 'BOTTOM_PAUSE') {
+        if (el.scrollTop < maxScroll - 12) {
+          phase = 'SCROLLING';
+          virtualTop = el.scrollTop;
+          lastAppliedScrollTop = el.scrollTop;
+          phaseElapsedMs = 0;
+          manualHoldMs = MANUAL_HOLD_MS;
+        } else {
+          phaseElapsedMs += dtMs;
+          if (phaseElapsedMs >= BOTTOM_PAUSE_MS) {
+            el.scrollTop = 0;
+            virtualTop = 0;
+            lastAppliedScrollTop = 0;
+            phase = 'TOP_PAUSE';
+            phaseElapsedMs = 0;
+          }
+        }
+      }
+
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    open,
+    isTvMode,
+    viewTab,
+    allowSelection,
+    loadingTournaments,
+    loadingMatches,
+    loadError,
+    filteredBoardMatches.length,
+    boardLayout,
+    boardStatusFilter,
+    activeTournamentId,
+    activeRoundNumber,
+    tvBoardsAutoScrollPaused,
+  ]);
+
   // TV Mode smooth auto-scroll through ALL standings rows from top to bottom
   useEffect(() => {
     if (!open || !isTvMode || viewTab !== 'STANDINGS') return;
@@ -1509,6 +1754,7 @@ export function ShowroomModal({
   const isLoading = allowSelection && (loadingTournaments || loadingMatches);
   const isTvBoardsPinnedLayout =
     isTvMode && viewTab === 'BOARDS' && !loadError && !isLoading && activeMatches.length > 0;
+  const isTvUiHidden = isTvMode && tvControlsHidden;
 
   return (
     <div
@@ -1522,7 +1768,9 @@ export function ShowroomModal({
         ref={containerRef}
         className={
           isTvMode
-            ? 'relative w-screen h-[100dvh] bg-slate-950 text-white flex flex-col overflow-hidden'
+            ? `relative w-screen h-[100dvh] bg-slate-950 text-white flex flex-col overflow-hidden ${
+                isTvUiHidden ? 'cursor-none' : ''
+              }`
             : 'relative max-w-7xl w-full max-h-[96vh] sm:max-h-[94vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden'
         }
       >
@@ -1585,7 +1833,11 @@ export function ShowroomModal({
               </p>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div
+              className={`flex items-center gap-1.5 sm:gap-2 shrink-0 transition-opacity duration-300 ${
+                isTvUiHidden ? 'opacity-0 pointer-events-none' : 'opacity-100'
+              }`}
+            >
               {/* Desktop View Mode Switcher */}
               <div
                 role="tablist"
@@ -1849,7 +2101,7 @@ export function ShowroomModal({
           <div
             role="tablist"
             aria-label="Modo de exibição do Showroom"
-            className={`md:hidden grid grid-cols-2 gap-1 p-1 rounded-lg border w-full ${
+            className={`md:hidden ${isTvUiHidden ? 'hidden' : 'grid'} grid-cols-2 gap-1 p-1 rounded-lg border w-full ${
               isTvMode
                 ? 'bg-slate-900 border-slate-700'
                 : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
@@ -1949,6 +2201,96 @@ export function ShowroomModal({
             </div>
           )}
         </div>
+
+        {/* Live Referee Announcement Top Banner (TV Mode only) */}
+        <AnimatePresence initial={false}>
+          {isTvMode && tvBanner && tvBanner.active && tvBanner.message.trim() && (
+            <motion.div
+              key={`${tvBanner.tone}-${tvBanner.message}`}
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.28, ease: 'easeOut' }}
+              role="status"
+              aria-live="polite"
+              className={`shrink-0 overflow-hidden border-b ${
+                tvBanner.tone === 'WARNING'
+                  ? 'bg-amber-950/95 border-amber-500/50 text-amber-50'
+                  : 'bg-sky-950/95 border-sky-500/40 text-sky-50'
+              }`}
+            >
+              <div className="px-4 py-2 sm:px-6 lg:px-8 flex items-center gap-3">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-mono font-bold uppercase tracking-wider shrink-0 ${
+                    tvBanner.tone === 'WARNING'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                  }`}
+                >
+                  {tvBanner.tone === 'WARNING' ? (
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>Aviso da Arbitragem</span>
+                </span>
+
+                <div
+                  ref={tvBannerViewportRef}
+                  className="relative flex-1 min-w-0 overflow-hidden flex items-center"
+                >
+                  {/* Hidden exact-typography probe for overflow detection */}
+                  <span
+                    ref={tvBannerMeasureRef}
+                    aria-hidden="true"
+                    className="invisible pointer-events-none absolute whitespace-nowrap text-sm sm:text-base font-semibold tracking-tight"
+                  >
+                    {tvBanner.message}
+                  </span>
+
+                  {tvBannerShouldMarquee ? (
+                    <div
+                      className="tv-ticker-track text-sm sm:text-base font-semibold tracking-tight whitespace-nowrap"
+                      style={
+                        {
+                          '--tv-ticker-duration': `${Math.max(
+                            18,
+                            Math.round(tvBanner.message.length * 0.22),
+                          )}s`,
+                        } as React.CSSProperties
+                      }
+                    >
+                      <span className="pr-12">{tvBanner.message}</span>
+                      <span
+                        aria-hidden="true"
+                        className={`pr-12 ${
+                          tvBanner.tone === 'WARNING' ? 'text-amber-400/70' : 'text-sky-400/70'
+                        }`}
+                      >
+                        •
+                      </span>
+                      <span aria-hidden="true" className="pr-12">
+                        {tvBanner.message}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={`pr-12 ${
+                          tvBanner.tone === 'WARNING' ? 'text-amber-400/70' : 'text-sky-400/70'
+                        }`}
+                      >
+                        •
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="w-full text-sm sm:text-base font-semibold tracking-tight whitespace-nowrap truncate">
+                      {tvBanner.message}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Scrollable Showroom Body */}
         <div
@@ -2067,24 +2409,30 @@ export function ShowroomModal({
                           <span className="text-[11px] font-mono text-slate-400">
                             {standingsPaused ? 'Rolagem pausada' : 'Rolagem automática'}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => setStandingsPaused((p) => !p)}
-                            aria-label={standingsPaused ? 'Retomar rolagem automática' : 'Pausar rolagem automática'}
-                            title={standingsPaused ? 'Retomar rolagem automática' : 'Pausar rolagem automática'}
-                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                          <div
+                            className={`inline-flex items-center gap-2 transition-all duration-300 overflow-hidden ${
+                              isTvUiHidden ? 'max-w-0 opacity-0 pointer-events-none -ml-2' : 'max-w-44 opacity-100'
+                            }`}
                           >
-                            {standingsPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-300 cursor-pointer"
-                          >
-                            Topo
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => setStandingsPaused((p) => !p)}
+                              aria-label={standingsPaused ? 'Retomar rolagem automática' : 'Pausar rolagem automática'}
+                              title={standingsPaused ? 'Retomar rolagem automática' : 'Pausar rolagem automática'}
+                              className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer shrink-0"
+                            >
+                              {standingsPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-300 cursor-pointer shrink-0"
+                            >
+                              Topo
+                            </button>
+                          </div>
                         </div>
                       )
                     )}
@@ -2493,48 +2841,54 @@ export function ShowroomModal({
                           <span className="text-[11px] font-mono text-slate-400 hidden sm:inline">
                             {isPaused ? 'Pausado' : 'Atualiza a cada 5s'}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => setIsPaused((p) => !p)}
-                            aria-label={isPaused ? 'Retomar carrossel' : 'Pausar carrossel'}
-                            title={isPaused ? 'Retomar rotação automática' : 'Pausar rotação automática'}
-                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
-                          >
-                            {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-                          </button>
+                          {!isTvUiHidden && (
+                            <button
+                              type="button"
+                              onClick={() => setIsPaused((p) => !p)}
+                              aria-label={isPaused ? 'Retomar carrossel' : 'Pausar carrossel'}
+                              title={isPaused ? 'Retomar rotação automática' : 'Pausar rotação automática'}
+                              className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                            >
+                              {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                            </button>
+                          )}
                         </>
                       )}
-                      <button
-                        type="button"
-                        disabled={totalCarouselPages <= 1}
-                        onClick={() => {
-                          setCarouselIndex(
-                            (prev) => (prev - 1 + totalCarouselPages) % totalCarouselPages,
-                          );
-                          setCarouselResetTick((t) => t + 1);
-                        }}
-                        aria-label="Par de partidas anterior"
-                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                      >
-                        <ChevronLeft className="w-4 h-4" />
-                      </button>
+                      {!isTvUiHidden && (
+                        <button
+                          type="button"
+                          disabled={totalCarouselPages <= 1}
+                          onClick={() => {
+                            setCarouselIndex(
+                              (prev) => (prev - 1 + totalCarouselPages) % totalCarouselPages,
+                            );
+                            setCarouselResetTick((t) => t + 1);
+                          }}
+                          aria-label="Par de partidas anterior"
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                      )}
                       <span className="font-mono text-xs tabular-nums text-slate-300 min-w-[54px] text-center">
                         {slideRangeStart === slideRangeEnd
                           ? `${slideRangeStart}/${totalSlides}`
                           : `${slideRangeStart}–${slideRangeEnd}/${totalSlides}`}
                       </span>
-                      <button
-                        type="button"
-                        disabled={totalCarouselPages <= 1}
-                        onClick={() => {
-                          setCarouselIndex((prev) => (prev + 1) % totalCarouselPages);
-                          setCarouselResetTick((t) => t + 1);
-                        }}
-                        aria-label="Próximo par de partidas"
-                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                      >
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
+                      {!isTvUiHidden && (
+                        <button
+                          type="button"
+                          disabled={totalCarouselPages <= 1}
+                          onClick={() => {
+                            setCarouselIndex((prev) => (prev + 1) % totalCarouselPages);
+                            setCarouselResetTick((t) => t + 1);
+                          }}
+                          aria-label="Próximo par de partidas"
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -2853,12 +3207,23 @@ export function ShowroomModal({
               {/* Search, Filter & View Controls (100% local on loaded round) */}
               <div className={isTvMode ? 'flex-1 min-h-0 flex flex-col gap-3' : 'space-y-4'}>
                 <div
-                  className={`p-3 sm:p-3.5 rounded-xl border flex flex-col lg:flex-row lg:items-center gap-2.5 ${
+                  className={
                     isTvMode
-                      ? 'shrink-0 border-slate-800 bg-slate-900/70'
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50'
-                  }`}
+                      ? `shrink-0 transition-all duration-300 ease-out overflow-hidden ${
+                          isTvUiHidden
+                            ? 'max-h-0 opacity-0 pointer-events-none -mb-3'
+                            : 'max-h-56 opacity-100'
+                        }`
+                      : ''
+                  }
                 >
+                  <div
+                    className={`p-3 sm:p-3.5 rounded-xl border flex flex-col lg:flex-row lg:items-center gap-2.5 ${
+                      isTvMode
+                        ? 'border-slate-800 bg-slate-900/70'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50'
+                    }`}
+                  >
                   <div className="flex items-center gap-2 flex-1 min-w-0">
                     <div className="relative flex-1 min-w-0">
                       <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -3092,7 +3457,56 @@ export function ShowroomModal({
                         <span>Lista</span>
                       </button>
                     </div>
+
+                    {isTvMode && filteredBoardMatches.length > 0 && (
+                      <div className="inline-flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setTvBoardsAutoScrollPaused((p) => !p)}
+                          aria-pressed={!tvBoardsAutoScrollPaused}
+                          aria-label={
+                            tvBoardsAutoScrollPaused
+                              ? 'Retomar rolagem automática das mesas'
+                              : 'Pausar rolagem automática das mesas'
+                          }
+                          title={
+                            tvBoardsAutoScrollPaused
+                              ? 'Retomar rolagem automática das mesas'
+                              : 'Pausar rolagem automática das mesas'
+                          }
+                          className={`min-h-[38px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
+                            tvBoardsAutoScrollPaused
+                              ? 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-400'
+                              : 'bg-emerald-600/20 hover:bg-emerald-600/30 border-emerald-500/50 text-emerald-200'
+                          }`}
+                        >
+                          {tvBoardsAutoScrollPaused ? (
+                            <Play className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <Pause className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span className="hidden sm:inline">
+                            {tvBoardsAutoScrollPaused ? 'Rolagem pausada' : 'Auto-rolagem'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (tvBoardsAutoScrollPaused) {
+                              boardListScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                            } else if (boardListScrollRef.current) {
+                              boardListScrollRef.current.scrollTop = 0;
+                            }
+                          }}
+                          title="Voltar ao topo das mesas"
+                          className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-300 cursor-pointer whitespace-nowrap"
+                        >
+                          Topo
+                        </button>
+                      </div>
+                    )}
                   </div>
+                </div>
                 </div>
 
                 {(boardLayout === 'GRID' || !isTvMode) && (
