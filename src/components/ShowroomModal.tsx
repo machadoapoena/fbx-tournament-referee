@@ -169,6 +169,7 @@ export function ShowroomModal({
   const [boardLayout, setBoardLayout] = useState<'GRID' | 'LIST'>('GRID');
   const [selectedPlayer, setSelectedPlayer] = useState<SelectedShowroomPlayer | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const nativeFullscreenRef = useRef(false);
   const seenApprovedContextRef = useRef<{
     key: string;
@@ -189,7 +190,6 @@ export function ShowroomModal({
   const [standingsSearch, setStandingsSearch] = useState('');
   const [standingsCategoryFilter, setStandingsCategoryFilter] = useState<string>('ALL');
   const [standingsClubFilter, setStandingsClubFilter] = useState<string>('ALL');
-  const [standingsPage, setStandingsPage] = useState(0);
   const [standingsPaused, setStandingsPaused] = useState(false);
   const [officialStandings, setOfficialStandings] = useState<ImportedStandingsResponse | null>(null);
   const [loadingOfficialStandings, setLoadingOfficialStandings] = useState(false);
@@ -876,14 +876,9 @@ export function ShowroomModal({
 
   useEffect(() => {
     setCarouselIndex(0);
-    setStandingsPage(0);
     setBoardSearch('');
     setBoardStatusFilter('ALL');
   }, [open, selectedTournamentId, activeRoundNumber]);
-
-  useEffect(() => {
-    setStandingsPage(0);
-  }, [standingsSearch, isTvMode]);
 
   const CAROUSEL_PAGE_SIZE = 2;
   const totalCarouselPages =
@@ -1203,29 +1198,138 @@ export function ShowroomModal({
   ]);
 
   const activeStandingsTotal = filteredOfficialRows.length;
-  const tvPageSize = 10;
-  const totalStandingsPages = Math.max(1, Math.ceil(activeStandingsTotal / tvPageSize));
-  const safeStandingsPage = standingsPage % totalStandingsPages;
 
-  // TV Mode auto-pagination for Standings (every 7s)
+  // Reset scroll to top whenever TV Mode switches tabs or tournament/round
   useEffect(() => {
-    if (!open || !isTvMode || viewTab !== 'STANDINGS' || standingsPaused || totalStandingsPages <= 1) {
-      return;
+    if (!open || !isTvMode) return;
+    if (scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTop = 0;
     }
-    const timer = window.setInterval(() => {
-      setStandingsPage((prev) => (prev + 1) % totalStandingsPages);
-    }, 7000);
-    return () => window.clearInterval(timer);
-  }, [open, isTvMode, viewTab, standingsPaused, totalStandingsPages]);
+  }, [open, isTvMode, viewTab, activeTournamentId, activeRoundNumber]);
 
-  // TV Mode optional auto-switch between Mesas and Classificação every 18s
+  // TV Mode optional auto-switch: stay 60s on Mesas, then switch to full Classificação
   useEffect(() => {
-    if (!open || !isTvMode || !tvAutoRotateTabs) return;
-    const timer = window.setInterval(() => {
-      setViewTab((prev) => (prev === 'BOARDS' ? 'STANDINGS' : 'BOARDS'));
-    }, 18000);
-    return () => window.clearInterval(timer);
-  }, [open, isTvMode, tvAutoRotateTabs]);
+    if (!open || !isTvMode || !tvAutoRotateTabs || viewTab !== 'BOARDS') return;
+    const timer = window.setTimeout(() => {
+      setViewTab('STANDINGS');
+    }, 60000);
+    return () => window.clearTimeout(timer);
+  }, [open, isTvMode, tvAutoRotateTabs, viewTab]);
+
+  // TV Mode smooth auto-scroll through ALL standings rows from top to bottom
+  useEffect(() => {
+    if (!open || !isTvMode || viewTab !== 'STANDINGS') return;
+
+    if (loadingOfficialStandings) return;
+
+    if (activeStandingsTotal === 0) {
+      if (!tvAutoRotateTabs) return;
+      const fallbackTimer = window.setTimeout(() => {
+        setViewTab('BOARDS');
+      }, 8000);
+      return () => window.clearTimeout(fallbackTimer);
+    }
+
+    if (standingsPaused) return;
+
+    const el = scrollBodyRef.current;
+    if (!el) return;
+
+    const TOP_PAUSE_MS = 2500;
+    const BOTTOM_PAUSE_MS = 2500;
+    const NO_SCROLL_DWELL_MS = 12000;
+    const SCROLL_SPEED_PX_PER_SEC = 44;
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let virtualTop = el.scrollTop;
+    let lastAppliedScrollTop = el.scrollTop;
+    let phase: 'TOP_PAUSE' | 'SCROLLING' | 'BOTTOM_PAUSE' =
+      el.scrollTop <= 4 ? 'TOP_PAUSE' : 'SCROLLING';
+    let phaseElapsedMs = 0;
+
+    const step = (now: number) => {
+      const dtMs = Math.min(100, Math.max(0, now - lastTime));
+      lastTime = now;
+
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+
+      if (maxScroll <= 4) {
+        if (tvAutoRotateTabs) {
+          phaseElapsedMs += dtMs;
+          if (phaseElapsedMs >= NO_SCROLL_DWELL_MS) {
+            setViewTab('BOARDS');
+            return;
+          }
+        }
+        rafId = window.requestAnimationFrame(step);
+        return;
+      }
+
+      if (phase === 'TOP_PAUSE') {
+        if (el.scrollTop > 4) {
+          phase = 'SCROLLING';
+          virtualTop = el.scrollTop;
+          lastAppliedScrollTop = el.scrollTop;
+          phaseElapsedMs = 0;
+        } else {
+          phaseElapsedMs += dtMs;
+          if (phaseElapsedMs >= TOP_PAUSE_MS) {
+            phase = 'SCROLLING';
+            virtualTop = el.scrollTop;
+            lastAppliedScrollTop = el.scrollTop;
+            phaseElapsedMs = 0;
+          }
+        }
+      } else if (phase === 'SCROLLING') {
+        // Respect manual wheel/touch scrolling smoothly
+        if (Math.abs(el.scrollTop - lastAppliedScrollTop) > 4) {
+          virtualTop = el.scrollTop;
+        }
+        virtualTop = Math.min(maxScroll, virtualTop + (SCROLL_SPEED_PX_PER_SEC * dtMs) / 1000);
+        el.scrollTop = virtualTop;
+        lastAppliedScrollTop = el.scrollTop;
+
+        if (virtualTop >= maxScroll - 1 || el.scrollTop >= maxScroll - 1) {
+          phase = 'BOTTOM_PAUSE';
+          phaseElapsedMs = 0;
+        }
+      } else if (phase === 'BOTTOM_PAUSE') {
+        if (el.scrollTop < maxScroll - 12) {
+          phase = 'SCROLLING';
+          virtualTop = el.scrollTop;
+          lastAppliedScrollTop = el.scrollTop;
+          phaseElapsedMs = 0;
+        } else {
+          phaseElapsedMs += dtMs;
+          if (phaseElapsedMs >= BOTTOM_PAUSE_MS) {
+            if (tvAutoRotateTabs) {
+              setViewTab('BOARDS');
+              return;
+            }
+            el.scrollTop = 0;
+            virtualTop = 0;
+            lastAppliedScrollTop = 0;
+            phase = 'TOP_PAUSE';
+            phaseElapsedMs = 0;
+          }
+        }
+      }
+
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    open,
+    isTvMode,
+    viewTab,
+    standingsPaused,
+    loadingOfficialStandings,
+    activeStandingsTotal,
+    tvAutoRotateTabs,
+  ]);
 
   // Lazy-generate QR Code locally only when TV Mode and QR overlay are active
   useEffect(() => {
@@ -1523,7 +1627,7 @@ export function ShowroomModal({
                 <button
                   type="button"
                   onClick={() => setTvAutoRotateTabs((prev) => !prev)}
-                  title="Alternar automaticamente entre Mesas e Classificação a cada 18 segundos"
+                  title="Alternar automaticamente entre Mesas (60s) e Classificação completa (rolagem automática até o fim)"
                   className={`min-h-[40px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
                     tvAutoRotateTabs
                       ? 'bg-emerald-600/25 border-emerald-500/60 text-emerald-200'
@@ -1837,6 +1941,7 @@ export function ShowroomModal({
 
         {/* Scrollable Showroom Body */}
         <div
+          ref={scrollBodyRef}
           className={`flex-1 overflow-y-auto no-scrollbar space-y-6 ${
             isTvMode
               ? `w-full px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6 ${
@@ -1937,43 +2042,33 @@ export function ShowroomModal({
                         )}
                       </>
                     ) : (
-                      totalStandingsPages > 1 && (
+                      activeStandingsTotal > 0 && (
                         <div className="flex items-center gap-2">
+                          <span className="text-xs font-mono text-slate-300 tabular-nums">
+                            {activeStandingsTotal}{' '}
+                            {activeStandingsTotal === 1 ? 'jogador' : 'jogadores'}
+                          </span>
+                          <span className="text-slate-700">·</span>
                           <span className="text-[11px] font-mono text-slate-400">
-                            {standingsPaused ? 'Pausado' : 'Página a cada 7s'}
+                            {standingsPaused ? 'Rolagem pausada' : 'Rolagem automática'}
                           </span>
                           <button
                             type="button"
                             onClick={() => setStandingsPaused((p) => !p)}
-                            aria-label={standingsPaused ? 'Retomar paginação' : 'Pausar paginação'}
+                            aria-label={standingsPaused ? 'Retomar rolagem automática' : 'Pausar rolagem automática'}
+                            title={standingsPaused ? 'Retomar rolagem automática' : 'Pausar rolagem automática'}
                             className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
                           >
                             {standingsPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              setStandingsPage(
-                                (prev) => (prev - 1 + totalStandingsPages) % totalStandingsPages,
-                              )
-                            }
-                            aria-label="Página anterior"
-                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                            onClick={() => {
+                              scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-300 cursor-pointer"
                           >
-                            <ChevronLeft className="w-4 h-4" />
-                          </button>
-                          <span className="font-mono text-xs tabular-nums text-slate-200 min-w-[44px] text-center">
-                            {safeStandingsPage + 1}/{totalStandingsPages}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setStandingsPage((prev) => (prev + 1) % totalStandingsPages)
-                            }
-                            aria-label="Próxima página"
-                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
-                          >
-                            <ChevronRight className="w-4 h-4" />
+                            Topo
                           </button>
                         </div>
                       )
@@ -2187,13 +2282,7 @@ export function ShowroomModal({
                             : 'divide-slate-200 dark:divide-slate-800'
                         }`}
                       >
-                        {(isTvMode
-                          ? filteredOfficialRows.slice(
-                              safeStandingsPage * tvPageSize,
-                              (safeStandingsPage + 1) * tvPageSize,
-                            )
-                          : filteredOfficialRows
-                        ).map(({ row, displayRank }) => {
+                        {filteredOfficialRows.map(({ row, displayRank }) => {
                           const podiumBadge =
                             displayRank === 1
                               ? 'bg-amber-400/20 text-amber-500 border-amber-400/50'
