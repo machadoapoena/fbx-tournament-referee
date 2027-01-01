@@ -170,6 +170,7 @@ export function ShowroomModal({
   const [selectedPlayer, setSelectedPlayer] = useState<SelectedShowroomPlayer | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const boardListScrollRef = useRef<HTMLDivElement | null>(null);
   const nativeFullscreenRef = useRef(false);
   const seenApprovedContextRef = useRef<{
     key: string;
@@ -1207,6 +1208,14 @@ export function ShowroomModal({
     }
   }, [open, isTvMode, viewTab, activeTournamentId, activeRoundNumber]);
 
+  // Reset independent boards list/grid scroll in TV Mode when filters/layout/round change
+  useEffect(() => {
+    if (!open || !isTvMode || viewTab !== 'BOARDS') return;
+    if (boardListScrollRef.current) {
+      boardListScrollRef.current.scrollTop = 0;
+    }
+  }, [open, isTvMode, viewTab, activeTournamentId, activeRoundNumber, boardLayout, boardStatusFilter]);
+
   // TV Mode optional auto-switch: stay 60s on Mesas, then switch to full Classificação
   useEffect(() => {
     if (!open || !isTvMode || !tvAutoRotateTabs || viewTab !== 'BOARDS') return;
@@ -1498,6 +1507,8 @@ export function ShowroomModal({
   const slideRangeEnd = pageStartIndex + currentSlides.length;
 
   const isLoading = allowSelection && (loadingTournaments || loadingMatches);
+  const isTvBoardsPinnedLayout =
+    isTvMode && viewTab === 'BOARDS' && !loadError && !isLoading && activeMatches.length > 0;
 
   return (
     <div
@@ -1942,13 +1953,17 @@ export function ShowroomModal({
         {/* Scrollable Showroom Body */}
         <div
           ref={scrollBodyRef}
-          className={`flex-1 overflow-y-auto no-scrollbar space-y-6 ${
-            isTvMode
-              ? `w-full px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6 ${
-                  showTvQr && tvQrDataUrl ? 'pb-36 sm:pb-44' : ''
+          className={
+            isTvBoardsPinnedLayout
+              ? 'flex-1 min-h-0 overflow-hidden flex flex-col gap-4 w-full px-4 pt-4 pb-0 sm:px-6 sm:pt-5 lg:px-8 lg:pt-6'
+              : `flex-1 overflow-y-auto no-scrollbar space-y-6 ${
+                  isTvMode
+                    ? `w-full px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6 ${
+                        showTvQr && tvQrDataUrl ? 'pb-36 sm:pb-44' : ''
+                      }`
+                    : 'p-4 sm:p-6'
                 }`
-              : 'p-4 sm:p-6'
-          }`}
+          }
         >
           {viewTab === 'STANDINGS' ? (
             <div className="space-y-4">
@@ -2450,7 +2465,7 @@ export function ShowroomModal({
               {currentSlides.length > 0 && (
                 <div
                   className={`rounded-2xl text-white border border-slate-800 shadow-lg overflow-hidden ${
-                    isTvMode ? 'bg-slate-900/70 p-5 sm:p-7' : 'bg-slate-950 p-3.5 sm:p-5'
+                    isTvMode ? 'shrink-0 bg-slate-900/70 p-5 sm:p-7' : 'bg-slate-950 p-3.5 sm:p-5'
                   }`}
                 >
                   {/* Top Scoreboard Bar */}
@@ -2836,11 +2851,11 @@ export function ShowroomModal({
               )}
 
               {/* Search, Filter & View Controls (100% local on loaded round) */}
-              <div className="space-y-4">
+              <div className={isTvMode ? 'flex-1 min-h-0 flex flex-col gap-3' : 'space-y-4'}>
                 <div
                   className={`p-3 sm:p-3.5 rounded-xl border flex flex-col lg:flex-row lg:items-center gap-2.5 ${
                     isTvMode
-                      ? 'border-slate-800 bg-slate-900/70'
+                      ? 'shrink-0 border-slate-800 bg-slate-900/70'
                       : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50'
                   }`}
                 >
@@ -3080,11 +3095,12 @@ export function ShowroomModal({
                   </div>
                 </div>
 
-                <div
-                  className={`flex flex-wrap items-center justify-between gap-3 text-xs ${
-                    isTvMode ? 'text-slate-300' : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
+                {(boardLayout === 'GRID' || !isTvMode) && (
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-3 text-xs ${
+                      isTvMode ? 'shrink-0 text-slate-300' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
                   {boardLayout === 'GRID' && (
                     <div className="flex flex-wrap items-center gap-4">
                       <span className="inline-flex items-center gap-1.5">
@@ -3167,8 +3183,19 @@ export function ShowroomModal({
                       </span>
                     </div>
                   )}
-                </div>
+                  </div>
+                )}
 
+                <div
+                  ref={boardListScrollRef}
+                  className={
+                    isTvMode
+                      ? `flex-1 min-h-0 overflow-y-auto no-scrollbar -mx-1.5 px-1.5 pt-1 ${
+                          showTvQr && tvQrDataUrl ? 'pb-36 sm:pb-44' : 'pb-6'
+                        }`
+                      : ''
+                  }
+                >
                 {filteredBoardMatches.length === 0 ? (
                   <div
                     className={`py-10 px-6 text-center space-y-3 border border-dashed rounded-2xl ${
@@ -3268,6 +3295,7 @@ export function ShowroomModal({
                       const isWhiteFav = !isTvMode && !nonPlayable && isPlayerFavorite(m.whitePlayerName);
                       const isBlackFav = !isTvMode && !nonPlayable && isPlayerFavorite(m.blackPlayerName);
                       const isFavMatch = isWhiteFav || isBlackFav;
+                      const hasResult = !nonPlayable && Boolean(m.submittedResult);
 
                       return (
                         <div
@@ -3296,18 +3324,26 @@ export function ShowroomModal({
                                 : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50 opacity-80'
                               : isFeatured
                                 ? isTvMode
-                                  ? 'border-white ring-1 ring-white bg-slate-900'
+                                  ? hasResult
+                                    ? 'border-white ring-1 ring-white bg-slate-800/80'
+                                    : 'border-white ring-1 ring-white bg-slate-900'
                                   : 'border-[#0F1E36] dark:border-white ring-1 ring-[#0F1E36] dark:ring-white bg-slate-50 dark:bg-slate-800/60'
                                 : isFavMatch
                                   ? 'border-amber-400 dark:border-amber-500/70 bg-amber-50/45 dark:bg-amber-950/20 hover:bg-amber-50 dark:hover:bg-amber-950/30'
                                   : isTvMode
-                                    ? 'border-slate-800 bg-slate-900/80 hover:bg-slate-800/70'
+                                    ? hasResult
+                                      ? 'border-slate-700/80 bg-slate-800/70 hover:bg-slate-800/85'
+                                      : 'border-slate-800 bg-slate-900/80 hover:bg-slate-800/70'
                                     : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/40'
                           }`}
                         >
                           <div
                             className={`flex items-center justify-between gap-2 pb-2 border-b ${
-                              isTvMode ? 'border-slate-800' : 'border-slate-100 dark:border-slate-800'
+                              isTvMode
+                                ? hasResult
+                                  ? 'border-slate-700/70'
+                                  : 'border-slate-800'
+                                : 'border-slate-100 dark:border-slate-800'
                             }`}
                           >
                             <div className="flex items-center gap-2 min-w-0 text-xs">
@@ -3660,6 +3696,7 @@ export function ShowroomModal({
                     })}
                   </div>
                 )}
+                </div>
               </div>
             </>
           )}
