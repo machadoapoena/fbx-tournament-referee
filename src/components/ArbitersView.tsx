@@ -91,10 +91,10 @@ export function ArbitersView() {
 
   const metrics = useMemo(() => {
     const total = arbiters.length;
+    const adminCount = arbiters.filter((a) => a.role === 'ADMINISTRADOR').length;
     const chiefCount = arbiters.filter((a) => a.role === 'ARBITRO_PRINCIPAL').length;
     const auxCount = arbiters.filter((a) => a.role === 'ARBITRO_AUXILIAR').length;
-    const activeCount = arbiters.filter((a) => a.active).length;
-    return { total, chiefCount, auxCount, activeCount };
+    return { total, adminCount, chiefCount, auxCount };
   }, [arbiters]);
 
   const filteredArbiters = useMemo(() => {
@@ -384,34 +384,6 @@ export function ArbitersView() {
         </button>
       </div>
 
-      {/* KPI Metrics Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total cadastrados</p>
-          <p className="font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
-            {metrics.total}
-          </p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Árbitros principais</p>
-          <p className="font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
-            {metrics.chiefCount}
-          </p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Árbitros auxiliares</p>
-          <p className="font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
-            {metrics.auxCount}
-          </p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Contas ativas</p>
-          <p className="font-mono text-2xl font-semibold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
-            {metrics.activeCount}
-          </p>
-        </div>
-      </div>
-
       {feedback && (
         <div
           className={`flex items-start justify-between gap-3 p-3.5 rounded-lg border text-sm ${
@@ -443,26 +415,35 @@ export function ArbitersView() {
 
       {/* Filter & Search Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg overflow-x-auto no-scrollbar">
           {(
             [
-              { id: 'ALL', label: 'Todos' },
-              { id: 'ADMINISTRADOR', label: 'Administradores' },
-              { id: 'ARBITRO_PRINCIPAL', label: 'Árbitro Principal' },
-              { id: 'ARBITRO_AUXILIAR', label: 'Árbitro Auxiliar' },
+              { id: 'ALL', label: 'Todos', count: metrics.total },
+              { id: 'ADMINISTRADOR', label: 'Administradores', count: metrics.adminCount },
+              { id: 'ARBITRO_PRINCIPAL', label: 'Árbitro Principal', count: metrics.chiefCount },
+              { id: 'ARBITRO_AUXILIAR', label: 'Árbitro Auxiliar', count: metrics.auxCount },
             ] as const
           ).map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setRoleFilter(tab.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 roleFilter === tab.id
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
-              {tab.label}
+              <span>{tab.label}</span>
+              <span
+                className={`font-mono text-[11px] tabular-nums ${
+                  roleFilter === tab.id
+                    ? 'text-slate-500 dark:text-slate-400 font-semibold'
+                    : 'text-slate-500/80 dark:text-slate-400/80'
+                }`}
+              >
+                ({tab.count})
+              </span>
             </button>
           ))}
         </div>

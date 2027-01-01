@@ -14,6 +14,7 @@ import {
   AlertCircle,
   AlertTriangle,
   Check,
+  CheckCheck,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
@@ -202,6 +203,7 @@ export function ChiefArbiterPanelView({
   // View Mode & Selection & Modals
   const [viewMode, setViewMode] = useState<'LIST' | 'GRID'>('LIST');
   const [queueReviewOpen, setQueueReviewOpen] = useState(false);
+  const [safeBatchModalOpen, setSafeBatchModalOpen] = useState(false);
   const [showroomOpen, setShowroomOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [crCompareOpen, setCrCompareOpen] = useState(false);
@@ -745,6 +747,16 @@ export function ChiefArbiterPanelView({
     [matches],
   );
 
+  const safeWaitingQueue = useMemo(
+    () => waitingQueue.filter((m) => !hasChessResultsDivergence(m)),
+    [waitingQueue],
+  );
+
+  const divergentWaitingQueue = useMemo(
+    () => waitingQueue.filter((m) => hasChessResultsDivergence(m)),
+    [waitingQueue],
+  );
+
   const approvableFilteredIds = useMemo(
     () =>
       filteredMatches
@@ -819,65 +831,81 @@ export function ChiefArbiterPanelView({
     }
   };
 
-  const handleApproveBatch = async () => {
-    if (!user || !profile || !selectedTournamentId || selectedIds.length === 0) return;
-    const targets = matches.filter(
-      (m) =>
-        selectedIds.includes(m.id) &&
-        !isNonPlayableMatch(m) &&
-        Boolean(m.submittedResult) &&
-        m.status !== 'APROVADO',
+  const approveMatchesBatch = async (
+    rawTargets: MatchRecord[],
+    reason: string,
+  ): Promise<number> => {
+    if (!user || !profile || !selectedTournamentId || rawTargets.length === 0) return 0;
+    const targets = rawTargets.filter(
+      (m) => !isNonPlayableMatch(m) && Boolean(m.submittedResult) && m.status !== 'APROVADO',
     );
-    if (targets.length === 0) return;
+    if (targets.length === 0) return 0;
 
     setBusyAction(true);
     setFeedback(null);
     try {
-      const batch = writeBatch(db);
-      for (const match of targets) {
-        const matchRef = doc(db, 'tournaments', selectedTournamentId, 'matches', match.id);
-        const historyRef = doc(
-          collection(db, 'tournaments', selectedTournamentId, 'result_history'),
-        );
-        batch.update(matchRef, {
-          status: 'APROVADO',
-          approvedBy: user.uid,
-          approvedByName: profile.displayName.slice(0, 120),
-          approvedAt: serverTimestamp(),
-          rejectionReason: '',
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(historyRef, {
-          tournamentId: selectedTournamentId,
-          roundNumber: match.roundNumber,
-          boardNumber: match.boardNumber,
-          matchId: match.id,
-          previousResult: match.submittedResult || '—',
-          newResult: match.submittedResult || '—',
-          previousStatus: match.status,
-          newStatus: 'APROVADO',
-          changedBy: user.uid,
-          changedByName: profile.displayName.slice(0, 120),
-          changedByRole: profile.role,
-          reason: 'Aprovação em lote pelo painel de conferência',
-          createdAt: serverTimestamp(),
-        });
+      const CHUNK_SIZE = 200; // 2 writes per match => 400 ops max (< 500 Firestore batch limit)
+      for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+        const chunk = targets.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const match of chunk) {
+          const matchRef = doc(db, 'tournaments', selectedTournamentId, 'matches', match.id);
+          const historyRef = doc(
+            collection(db, 'tournaments', selectedTournamentId, 'result_history'),
+          );
+          batch.update(matchRef, {
+            status: 'APROVADO',
+            approvedBy: user.uid,
+            approvedByName: profile.displayName.slice(0, 120),
+            approvedAt: serverTimestamp(),
+            rejectionReason: '',
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(historyRef, {
+            tournamentId: selectedTournamentId,
+            roundNumber: match.roundNumber,
+            boardNumber: match.boardNumber,
+            matchId: match.id,
+            previousResult: match.submittedResult || '—',
+            newResult: match.submittedResult || '—',
+            previousStatus: match.status,
+            newStatus: 'APROVADO',
+            changedBy: user.uid,
+            changedByName: profile.displayName.slice(0, 120),
+            changedByRole: profile.role,
+            reason,
+            createdAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
       }
-      await batch.commit();
-      dismissNewIds(targets.map((t) => t.id));
-      setSelectedIds([]);
+      const approvedIds = targets.map((t) => t.id);
+      const approvedIdSet = new Set(approvedIds);
+      dismissNewIds(approvedIds);
+      setSelectedIds((prev) => prev.filter((id) => !approvedIdSet.has(id)));
       setFeedback({
         type: 'success',
-        text: `${targets.length} resultados aprovados em lote.`,
+        text:
+          targets.length === 1
+            ? '1 resultado aprovado em lote.'
+            : `${targets.length} resultados aprovados em lote.`,
       });
+      return targets.length;
     } catch (err) {
       setFeedback({
         type: 'error',
-        text: formatReadableError(err, 'Erro ao aprovar resultados selecionados.'),
+        text: formatReadableError(err, 'Erro ao aprovar resultados em lote.'),
       });
+      return 0;
     } finally {
       setBusyAction(false);
     }
+  };
+
+  const handleApproveBatch = async () => {
+    if (selectedIds.length === 0) return;
+    const targets = matches.filter((m) => selectedIds.includes(m.id));
+    await approveMatchesBatch(targets, 'Aprovação em lote pelo painel de conferência');
   };
 
   const rejectMatchWithReason = async (
@@ -1783,18 +1811,40 @@ export function ChiefArbiterPanelView({
 
           <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
             {waitingQueue.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setQueueReviewOpen(true)}
-                title="Abrir conferência em fila (um resultado por vez)"
-                className="min-h-[38px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#0F1E36] hover:bg-[#192F52] text-white dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              >
-                <ListChecks className="w-3.5 h-3.5 shrink-0" />
-                <span>Revisar fila</span>
-                <span className="font-mono text-[11px] tabular-nums opacity-85">
-                  ({waitingQueue.length})
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setQueueReviewOpen(true)}
+                  title="Abrir conferência em fila (um resultado por vez)"
+                  className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#0F1E36] hover:bg-[#192F52] text-white dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  <ListChecks className="w-3.5 h-3.5 shrink-0" />
+                  <span>Revisar fila</span>
+                  <span className="font-mono text-[11px] tabular-nums opacity-85">
+                    ({waitingQueue.length})
+                  </span>
+                </button>
+
+                {safeWaitingQueue.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => setSafeBatchModalOpen(true)}
+                    title={
+                      divergentWaitingQueue.length > 0
+                        ? `Aprovar em lote ${safeWaitingQueue.length} mesa(s) sem divergência (${divergentWaitingQueue.length} divergente(s) ficarão para revisão manual)`
+                        : `Aprovar em lote ${safeWaitingQueue.length} mesa(s) aguardando aprovação`
+                    }
+                    className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer transition-colors"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>Aprovar conferidas</span>
+                    <span className="font-mono text-[11px] tabular-nums opacity-90">
+                      ({safeWaitingQueue.length})
+                    </span>
+                  </button>
+                )}
+              </div>
             )}
 
             <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-lg shrink-0">
@@ -3158,7 +3208,9 @@ export function ChiefArbiterPanelView({
             totalPlayable={metrics.total}
             approvedCount={metrics.approved}
             busyAction={busyAction}
-            suspendShortcuts={Boolean(editTarget || rejectTarget || finalizeModalOpen)}
+            suspendShortcuts={Boolean(
+              editTarget || rejectTarget || finalizeModalOpen || safeBatchModalOpen,
+            )}
             onApprove={handleApproveSingle}
             onReject={rejectMatchWithReason}
             onEdit={(match) => openEditModal(match)}
@@ -3175,9 +3227,158 @@ export function ChiefArbiterPanelView({
             roundNumber={selectedRound}
             matches={matches}
             onEditMatch={(match) => openEditModal(match)}
+            onApproveMatched={(targets) =>
+              approveMatchesBatch(
+                targets,
+                'Aprovação em lote após conferência com o Chess-Results',
+              )
+            }
+            approvingBatch={busyAction}
             suspendEscape={Boolean(editTarget)}
           />
         </Suspense>
+      )}
+      {safeBatchModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="safe-batch-approve-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+        >
+          <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+              <div className="min-w-0">
+                <h2
+                  id="safe-batch-approve-title"
+                  className="font-display text-base font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  Aprovar mesas conferidas · Rodada {selectedRound}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  {selectedTournament?.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => setSafeBatchModalOpen(false)}
+                aria-label="Fechar confirmação"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto">
+              <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200">
+                <CheckCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">
+                    {safeWaitingQueue.length}{' '}
+                    {safeWaitingQueue.length === 1
+                      ? 'mesa sem divergência será aprovada agora.'
+                      : 'mesas sem divergência serão aprovadas agora.'}
+                  </p>
+                  <p className="mt-0.5 opacity-85">
+                    Cada aprovação registra automaticamente o árbitro responsável e o horário no histórico de auditoria.
+                  </p>
+                </div>
+              </div>
+
+              {divergentWaitingQueue.length > 0 && (
+                <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-red-50 dark:bg-red-950/35 border border-red-200 dark:border-red-900 text-xs text-red-900 dark:text-red-200">
+                  <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">
+                      {divergentWaitingQueue.length}{' '}
+                      {divergentWaitingQueue.length === 1
+                        ? 'mesa com divergência no Chess-Results ficará de fora para revisão manual:'
+                        : 'mesas com divergência no Chess-Results ficarão de fora para revisão manual:'}
+                    </p>
+                    <p className="font-mono text-[11px] mt-1">
+                      {divergentWaitingQueue
+                        .map((m) => `Mesa ${String(m.boardNumber).padStart(2, '0')}`)
+                        .join(', ')}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {safeWaitingQueue.length > 0 && (
+                <div className="border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 max-h-60 overflow-y-auto">
+                  {safeWaitingQueue.map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
+                          M{String(m.boardNumber).padStart(2, '0')}
+                        </span>
+                        <span className="text-slate-700 dark:text-slate-300 truncate">
+                          {m.whitePlayerName} <span className="text-slate-400">×</span>{' '}
+                          {m.blackPlayerName}
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">
+                        {m.submittedResult}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
+              {selectedTournament?.chessResultsUrl ? (
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => {
+                    setSafeBatchModalOpen(false);
+                    setCrCompareOpen(true);
+                  }}
+                  className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg cursor-pointer"
+                >
+                  <GitCompareArrows className="w-3.5 h-3.5" />
+                  Conferir CR antes
+                </button>
+              ) : (
+                <span />
+              )}
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => setSafeBatchModalOpen(false)}
+                  className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-white dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction || safeWaitingQueue.length === 0}
+                  onClick={async () => {
+                    const count = await approveMatchesBatch(
+                      safeWaitingQueue,
+                      'Aprovação em lote das mesas sem divergência',
+                    );
+                    if (count > 0) {
+                      setSafeBatchModalOpen(false);
+                    }
+                  }}
+                  className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-60 cursor-pointer"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  {busyAction
+                    ? 'Aprovando...'
+                    : `Aprovar ${safeWaitingQueue.length} ${safeWaitingQueue.length === 1 ? 'mesa' : 'mesas'}`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
       {finalizeModalOpen && (
         <div

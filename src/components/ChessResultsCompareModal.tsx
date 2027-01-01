@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  CheckCheck,
   CheckCircle2,
   Clock,
   Edit3,
@@ -43,6 +44,8 @@ interface ChessResultsCompareModalProps {
   roundNumber: number;
   matches: MatchRecord[];
   onEditMatch?: (match: MatchRecord) => void;
+  onApproveMatched?: (targets: MatchRecord[]) => Promise<number>;
+  approvingBatch?: boolean;
   suspendEscape?: boolean;
 }
 
@@ -62,6 +65,8 @@ export function ChessResultsCompareModal({
   roundNumber,
   matches,
   onEditMatch,
+  onApproveMatched,
+  approvingBatch = false,
   suspendEscape = false,
 }: ChessResultsCompareModalProps) {
   const [loading, setLoading] = useState(false);
@@ -71,6 +76,7 @@ export function ChessResultsCompareModal({
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
   const [filter, setFilter] = useState<CompareFilter>('DIFFERENCES');
   const [search, setSearch] = useState('');
+  const [batchApprovedCount, setBatchApprovedCount] = useState<number | null>(null);
 
   const fetchComparison = useCallback(
     async (signal?: AbortSignal) => {
@@ -121,13 +127,14 @@ export function ChessResultsCompareModal({
     if (!open) return;
     setFilter('DIFFERENCES');
     setSearch('');
+    setBatchApprovedCount(null);
     const controller = new AbortController();
     void fetchComparison(controller.signal);
     return () => controller.abort();
   }, [open, fetchComparison]);
 
   useEffect(() => {
-    if (!open || suspendEscape) return;
+    if (!open || suspendEscape || approvingBatch) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -135,7 +142,7 @@ export function ChessResultsCompareModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, suspendEscape, onClose]);
+  }, [open, suspendEscape, approvingBatch, onClose]);
 
   const pairingsByBoard = useMemo(() => {
     const map = new Map<number, ImportedPairing>();
@@ -199,6 +206,19 @@ export function ChessResultsCompareModal({
       matched,
     };
   }, [rows]);
+
+  const matchedPendingMatches = useMemo(
+    () =>
+      rows
+        .filter(
+          (r) =>
+            r.kind === 'MATCHED' &&
+            r.match.status === 'AGUARDANDO_CONFERENCIA' &&
+            Boolean(r.match.submittedResult),
+        )
+        .map((r) => r.match),
+    [rows],
+  );
 
   const visibleRows = useMemo(() => {
     const q = normalizeSearch(search);
@@ -363,6 +383,65 @@ export function ChessResultsCompareModal({
             </p>
           </div>
         </div>
+
+        {/* Batch Approve Matched Waiting Boards Banner */}
+        {!loading && !errorMsg && onApproveMatched && matchedPendingMatches.length > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 sm:px-5 py-2.5 border-b border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/80 dark:bg-emerald-950/35">
+            <div className="flex items-start sm:items-center gap-2 text-xs text-emerald-900 dark:text-emerald-200 min-w-0">
+              <CheckCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 sm:mt-0" />
+              <span>
+                <strong>
+                  {matchedPendingMatches.length}{' '}
+                  {matchedPendingMatches.length === 1
+                    ? 'mesa aguardando aprovação bate'
+                    : 'mesas aguardando aprovação batem'}
+                </strong>{' '}
+                100% com o Chess-Results
+                {counts.divergent > 0
+                  ? ` (${counts.divergent} divergente${counts.divergent === 1 ? '' : 's'} ficará${counts.divergent === 1 ? '' : 'o'} para revisão manual)`
+                  : ''}.
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={approvingBatch}
+              onClick={async () => {
+                const approved = await onApproveMatched(matchedPendingMatches);
+                if (approved > 0) {
+                  setBatchApprovedCount(approved);
+                }
+              }}
+              className="min-h-[38px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            >
+              <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {approvingBatch
+                  ? 'Aprovando...'
+                  : `Aprovar ${matchedPendingMatches.length} conferida${matchedPendingMatches.length === 1 ? '' : 's'}`}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {batchApprovedCount !== null && matchedPendingMatches.length === 0 && (
+          <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-2 border-b border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs text-emerald-800 dark:text-emerald-200">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              {batchApprovedCount}{' '}
+              {batchApprovedCount === 1
+                ? 'mesa conferida aprovada com sucesso.'
+                : 'mesas conferidas aprovadas com sucesso.'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setBatchApprovedCount(null)}
+              aria-label="Fechar confirmação"
+              className="text-emerald-700 dark:text-emerald-300 hover:opacity-80 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Filter & Search Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 sm:px-5 py-2.5 border-b border-slate-200 dark:border-slate-800">

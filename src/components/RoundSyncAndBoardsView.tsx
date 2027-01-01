@@ -823,8 +823,8 @@ export function RoundSyncAndBoardsView() {
 
       {/* Tournament & Round Selector + Sync Actions */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-          <div className="md:col-span-5 space-y-1.5">
+        <div className="flex flex-col md:flex-row md:items-end gap-3">
+          <div className="flex-1 min-w-0 space-y-1.5">
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
               Torneio
             </label>
@@ -832,7 +832,7 @@ export function RoundSyncAndBoardsView() {
               disabled={loadingInitial || tournaments.length === 0}
               value={selectedTournamentId}
               onChange={(e) => setSelectedTournamentId(e.target.value)}
-              className="w-full min-h-[42px] px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              className="w-full h-[38px] px-3 py-1.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
             >
               {tournaments.length === 0 && <option value="">Nenhum torneio cadastrado</option>}
               {tournaments.map((t) => (
@@ -843,7 +843,7 @@ export function RoundSyncAndBoardsView() {
             </select>
           </div>
 
-          <div className="md:col-span-2 space-y-1.5">
+          <div className="w-full md:w-36 shrink-0 space-y-1.5">
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
               Rodada
             </label>
@@ -854,7 +854,7 @@ export function RoundSyncAndBoardsView() {
                 setSelectedRound(Number(e.target.value));
                 setPreviewPairings(null);
               }}
-              className="w-full min-h-[42px] px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 disabled:opacity-60"
+              className="w-full h-[38px] px-3 py-1.5 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 disabled:opacity-60"
             >
               {roundOptions.length === 0 && <option value="">—</option>}
               {roundOptions.map((r) => (
@@ -865,15 +865,16 @@ export function RoundSyncAndBoardsView() {
             </select>
           </div>
 
-          <div className="md:col-span-5 flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               disabled={!selectedTournament || fetchingPairings}
               onClick={() => void handleFetchFromChessResults(selectedRound)}
-              className="min-h-[42px] flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#0F1E36] hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200 rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              title="Sincronizar emparceiramento do Chess-Results"
+              className="h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F1E36] hover:bg-[#192F52] dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200 rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap cursor-pointer"
             >
-              <RefreshCw className={`w-4 h-4 ${fetchingPairings ? 'animate-spin' : ''}`} />
-              {fetchingPairings ? 'Consultando...' : 'Sincronizar Chess-Results'}
+              <RefreshCw className={`w-3.5 h-3.5 ${fetchingPairings ? 'animate-spin' : ''}`} />
+              {fetchingPairings ? 'Consultando...' : 'Sincronizar'}
             </button>
 
             <input
@@ -887,9 +888,9 @@ export function RoundSyncAndBoardsView() {
               type="button"
               disabled={!selectedTournament}
               onClick={() => excelInputRef.current?.click()}
-              className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+              className="h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
             >
-              <FileSpreadsheet className="w-4 h-4" />
+              <FileSpreadsheet className="w-3.5 h-3.5" />
               Planilha Excel
             </button>
           </div>
@@ -1148,7 +1149,7 @@ export function RoundSyncAndBoardsView() {
               Nenhuma mesa sincronizada na Rodada {selectedRound}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-              Clique em <strong>Sincronizar Chess-Results</strong> ou envie uma planilha Excel acima para importar os emparceiramentos desta rodada.
+              Clique em <strong>Sincronizar</strong> (Chess-Results) ou envie uma planilha Excel acima para importar os emparceiramentos desta rodada.
             </p>
           </div>
         ) : (
