@@ -504,10 +504,12 @@ export function ArbiterBoardsView({
         collection(db, 'tournaments', selectedTournamentId, 'result_history'),
       );
 
+      const actorName = (profile.displayName || user.email || 'Árbitro').trim().slice(0, 120);
+
       batch.update(matchRef, {
         submittedResult: result,
         submittedBy: user.uid,
-        submittedByName: profile.displayName.slice(0, 120),
+        submittedByName: actorName,
         submittedAt: serverTimestamp(),
         status: 'AGUARDANDO_CONFERENCIA',
         rejectionReason: '',
@@ -524,7 +526,7 @@ export function ArbiterBoardsView({
         previousStatus,
         newStatus: 'AGUARDANDO_CONFERENCIA',
         changedBy: user.uid,
-        changedByName: profile.displayName.slice(0, 120),
+        changedByName: actorName,
         changedByRole: profile.role,
         reason:
           previousStatus === 'REJEITADO'
@@ -611,11 +613,13 @@ export function ArbiterBoardsView({
         collection(db, 'tournaments', undoToast.tournamentId, 'result_history'),
       );
 
+      const actorName = (profile.displayName || user.email || 'Árbitro').trim().slice(0, 120);
+
       if (targetStatus === 'AGUARDANDO_CONFERENCIA') {
         batch.update(matchRef, {
           submittedResult: targetResult,
           submittedBy: user.uid,
-          submittedByName: profile.displayName.slice(0, 120),
+          submittedByName: actorName,
           submittedAt: serverTimestamp(),
           status: 'AGUARDANDO_CONFERENCIA',
           rejectionReason: '',
@@ -640,7 +644,7 @@ export function ArbiterBoardsView({
         previousStatus: 'AGUARDANDO_CONFERENCIA',
         newStatus: targetStatus,
         changedBy: user.uid,
-        changedByName: profile.displayName.slice(0, 120),
+        changedByName: actorName,
         changedByRole: profile.role,
         reason: 'Envio desfeito pelo árbitro (lançamento em 1 toque)',
         createdAt: serverTimestamp(),
@@ -697,6 +701,8 @@ export function ArbiterBoardsView({
         collection(db, 'tournaments', selectedTournamentId, 'result_history'),
       );
 
+      const actorName = (profile.displayName || user.email || 'Árbitro').trim().slice(0, 120);
+
       batch.update(matchRef, {
         incidentNote: cleanNote,
         updatedAt: serverTimestamp(),
@@ -712,7 +718,7 @@ export function ArbiterBoardsView({
         previousStatus: match.status,
         newStatus: match.status,
         changedBy: user.uid,
-        changedByName: profile.displayName.slice(0, 120),
+        changedByName: actorName,
         changedByRole: profile.role,
         reason: (cleanNote
           ? `Ocorrência: ${cleanNote}`

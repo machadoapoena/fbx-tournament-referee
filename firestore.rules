@@ -32,22 +32,37 @@ service cloud.firestore {
       return isVerified() && request.auth.token.email == 'machadoapoena@gmail.com';
     }
 
+    // Pure user-data predicates (keep users/{uid} lookups to a single exists + get)
+    function isStoredAdminData(u) {
+      return u.active == true && u.role == 'ADMINISTRADOR';
+    }
+
+    function isAdminOrChiefData(u) {
+      return u.active == true && (u.role == 'ADMINISTRADOR' || u.role == 'ARBITRO_PRINCIPAL');
+    }
+
+    function hasGlobalBoardAccessData(u) {
+      return u.active == true
+        && 'canAccessAllBoards' in u
+        && u.canAccessAllBoards == true;
+    }
+
     function isStoredAdmin() {
       return isVerified()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMINISTRADOR'
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true;
+        && isStoredAdminData(get(/databases/$(database)/documents/users/$(request.auth.uid)).data);
     }
 
     function isAdmin() {
       return isBootstrappedAdmin() || isStoredAdmin();
     }
 
-    function isChiefArbiterUser() {
-      return isVerified()
+    function isAdminOrChief() {
+      return isBootstrappedAdmin() || (
+        isVerified()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ARBITRO_PRINCIPAL'
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true;
+        && isAdminOrChiefData(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+      );
     }
 
     function isActiveUser() {
@@ -58,21 +73,120 @@ service cloud.firestore {
       );
     }
 
-    function hasGlobalBoardAccess() {
-      return isVerified()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
-        && 'canAccessAllBoards' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.canAccessAllBoards == true;
-    }
-
     function isAssignedArbiter(matchData) {
       return ('assignedArbiterUid' in matchData && matchData.assignedArbiterUid == request.auth.uid)
         || ('assignedArbiterUids' in matchData && request.auth.uid in matchData.assignedArbiterUids);
     }
 
-    function canOperateBoard(matchData) {
-      return isAssignedArbiter(matchData) || hasGlobalBoardAccess();
+    function matchesPreRegisteredArbiter(arbiterData) {
+      return arbiterData.email == request.auth.token.email
+        && arbiterData.role == incoming().role
+        && arbiterData.active == incoming().active
+        && (
+          !('canAccessAllBoards' in incoming())
+          || (
+            'canAccessAllBoards' in arbiterData
+            && incoming().canAccessAllBoards == arbiterData.canAccessAllBoards
+          )
+          || (
+            !('canAccessAllBoards' in arbiterData)
+            && incoming().canAccessAllBoards == false
+          )
+        );
+    }
+
+    // Match update authorization helpers (single users/{uid} lookup across all tiers)
+    function canUpdateMatchAsAdminOrChief() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'whitePlayerId', 'whiteStartNumber', 'whitePlayerName', 'whiteTitle', 'whiteFideId', 'whiteFederation', 'whiteRating',
+        'blackPlayerId', 'blackStartNumber', 'blackPlayerName', 'blackTitle', 'blackFideId', 'blackFederation', 'blackRating',
+        'chessResultsResult', 'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
+        'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason', 'incidentNote',
+        'assignedArbiterId', 'assignedArbiterUid', 'assignedArbiterName',
+        'assignedArbiterIds', 'assignedArbiterUids', 'assignedArbiterNames', 'updatedAt'
+      ]);
+    }
+
+    function canUpdateMatchAsBoardOperator() {
+      return (
+        // Tier 2: Submit or correct non-approved results
+        (
+          existing().status != 'APROVADO'
+          && incoming().status == 'AGUARDANDO_CONFERENCIA'
+          && incoming().submittedBy == request.auth.uid
+          && incoming().submittedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
+            'status', 'rejectionReason', 'incidentNote', 'updatedAt'
+          ])
+        )
+        ||
+        // Tier 2b: Add or update incidentNote on non-approved boards
+        (
+          existing().status != 'APROVADO'
+          && incoming().status == existing().status
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'incidentNote', 'updatedAt'
+          ])
+        )
+        ||
+        // Tier 2c: Undo own unapproved submission back to PENDENTE or REJEITADO
+        (
+          existing().status == 'AGUARDANDO_CONFERENCIA'
+          && existing().submittedBy == request.auth.uid
+          && (
+            (incoming().status == 'PENDENTE' && incoming().submittedResult == '')
+            || incoming().status == 'REJEITADO'
+          )
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'submittedResult', 'status', 'rejectionReason', 'updatedAt'
+          ])
+        )
+      );
+    }
+
+    function canUpdateMatchForUser(u) {
+      return u.active == true
+        && (
+          (isAdminOrChiefData(u) && canUpdateMatchAsAdminOrChief())
+          || (
+            (isAssignedArbiter(existing()) || hasGlobalBoardAccessData(u))
+            && canUpdateMatchAsBoardOperator()
+          )
+        );
+    }
+
+    function canUpdateMatch() {
+      return (isBootstrappedAdmin() && canUpdateMatchAsAdminOrChief())
+        || (
+          isVerified()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && canUpdateMatchForUser(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+        );
+    }
+
+    function canCreateHistoryForUser(u, tournamentId) {
+      return u.active == true
+        && (
+          isAdminOrChiefData(u)
+          || (
+            hasGlobalBoardAccessData(u)
+            && exists(/databases/$(database)/documents/tournaments/$(tournamentId)/matches/$(incoming().matchId))
+          )
+          || (
+            exists(/databases/$(database)/documents/tournaments/$(tournamentId)/matches/$(incoming().matchId))
+            && isAssignedArbiter(get(/databases/$(database)/documents/tournaments/$(tournamentId)/matches/$(incoming().matchId)).data)
+          )
+        );
+    }
+
+    function canCreateHistory(tournamentId) {
+      return isBootstrappedAdmin()
+        || (
+          isVerified()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && canCreateHistoryForUser(get(/databases/$(database)/documents/users/$(request.auth.uid)).data, tournamentId)
+        );
     }
 
     // Validation Blueprints
@@ -278,20 +392,7 @@ service cloud.firestore {
             && 'arbiterId' in incoming()
             && isValidId(incoming().arbiterId)
             && exists(/databases/$(database)/documents/arbiters/$(incoming().arbiterId))
-            && get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data.email == request.auth.token.email
-            && get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data.role == incoming().role
-            && get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data.active == incoming().active
-            && (
-              !('canAccessAllBoards' in incoming())
-              || (
-                'canAccessAllBoards' in get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data
-                && incoming().canAccessAllBoards == get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data.canAccessAllBoards
-              )
-              || (
-                !('canAccessAllBoards' in get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data)
-                && incoming().canAccessAllBoards == false
-              )
-            )
+            && matchesPreRegisteredArbiter(get(/databases/$(database)/documents/arbiters/$(incoming().arbiterId)).data)
           )
         );
 
@@ -312,8 +413,8 @@ service cloud.firestore {
 
     // Collection: arbiters
     match /arbiters/{arbiterId} {
-      allow get: if isVerified() && isValidId(arbiterId) && (isAdmin() || isChiefArbiterUser() || resource.data.email == request.auth.token.email);
-      allow list: if isVerified() && (isAdmin() || isChiefArbiterUser() || resource.data.email == request.auth.token.email);
+      allow get: if isVerified() && isValidId(arbiterId) && (isAdminOrChief() || resource.data.email == request.auth.token.email);
+      allow list: if isVerified() && (isAdminOrChief() || resource.data.email == request.auth.token.email);
 
       allow create: if isAdmin()
         && isValidId(arbiterId)
@@ -408,7 +509,7 @@ service cloud.firestore {
         allow list: if isActiveUser()
           && isValidId(tournamentId);
 
-        allow create: if (isAdmin() || isChiefArbiterUser())
+        allow create: if isAdminOrChief()
           && isValidId(tournamentId)
           && isValidId(roundId)
           && isValidRound(incoming(), tournamentId)
@@ -416,7 +517,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
 
-        allow update: if (isAdmin() || isChiefArbiterUser())
+        allow update: if isAdminOrChief()
           && isValidId(tournamentId)
           && isValidId(roundId)
           && isValidRound(incoming(), tournamentId)
@@ -440,7 +541,7 @@ service cloud.firestore {
 
         allow list: if isValidId(tournamentId);
 
-        allow create: if (isAdmin() || isChiefArbiterUser())
+        allow create: if isAdminOrChief()
           && isValidId(tournamentId)
           && isValidId(matchId)
           && isValidMatch(incoming(), tournamentId)
@@ -449,96 +550,42 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
 
-        allow update: if isActiveUser()
+        allow update: if isVerified()
           && isValidId(tournamentId)
           && isValidId(matchId)
           && isValidMatch(incoming(), tournamentId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
           && incoming().id == existing().id
           && incoming().tournamentId == existing().tournamentId
           && incoming().roundNumber == existing().roundNumber
           && incoming().boardNumber == existing().boardNumber
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && (
-            // Tier 1: Admin or Chief Arbiter can sync pairings, assign arbiters, enter/correct results, approve, or reject
-            (
-              (isAdmin() || isChiefArbiterUser())
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'whitePlayerId', 'whiteStartNumber', 'whitePlayerName', 'whiteTitle', 'whiteFideId', 'whiteFederation', 'whiteRating',
-                'blackPlayerId', 'blackStartNumber', 'blackPlayerName', 'blackTitle', 'blackFideId', 'blackFederation', 'blackRating',
-                'chessResultsResult', 'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
-                'status', 'approvedBy', 'approvedByName', 'approvedAt', 'rejectionReason', 'incidentNote',
-                'assignedArbiterId', 'assignedArbiterUid', 'assignedArbiterName',
-                'assignedArbiterIds', 'assignedArbiterUids', 'assignedArbiterNames', 'updatedAt'
-              ])
-            )
-            ||
-            // Tier 2: Auxiliary Arbiter (assigned to this board or with global board access) can submit or correct non-approved results
-            (
-              canOperateBoard(existing())
-              && existing().status != 'APROVADO'
-              && incoming().status == 'AGUARDANDO_CONFERENCIA'
-              && incoming().submittedBy == request.auth.uid
-              && incoming().submittedAt == request.time
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'submittedResult', 'submittedBy', 'submittedByName', 'submittedAt',
-                'status', 'rejectionReason', 'incidentNote', 'updatedAt'
-              ])
-            )
-            ||
-            // Tier 2b: Auxiliary Arbiter (assigned to this board or with global board access) can add or update incidentNote on non-approved boards
-            (
-              canOperateBoard(existing())
-              && existing().status != 'APROVADO'
-              && incoming().status == existing().status
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'incidentNote', 'updatedAt'
-              ])
-            )
-            ||
-            // Tier 2c: Auxiliary Arbiter (assigned to this board or with global board access) can undo their own unapproved submission back to PENDENTE or REJEITADO
-            (
-              canOperateBoard(existing())
-              && existing().status == 'AGUARDANDO_CONFERENCIA'
-              && existing().submittedBy == request.auth.uid
-              && (
-                (incoming().status == 'PENDENTE' && incoming().submittedResult == '')
-                || incoming().status == 'REJEITADO'
-              )
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'submittedResult', 'status', 'rejectionReason', 'updatedAt'
-              ])
-            )
-          );
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && canUpdateMatch();
 
         allow delete: if isAdmin() && isValidId(tournamentId) && isValidId(matchId);
       }
 
       // Subcollection: result_history (Immutable Audit Log)
       match /result_history/{historyId} {
-        allow get: if (isAdmin() || isChiefArbiterUser())
+        allow get: if isAdminOrChief()
           && isValidId(tournamentId)
           && isValidId(historyId);
 
-        allow list: if (isAdmin() || isChiefArbiterUser())
+        allow list: if isAdminOrChief()
           && isValidId(tournamentId);
 
-        allow create: if isActiveUser()
+        allow create: if isVerified()
           && isValidId(tournamentId)
           && isValidId(historyId)
           && isValidResultHistory(incoming(), tournamentId)
-          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
           && incoming().changedBy == request.auth.uid
           && incoming().createdAt == request.time
-          && (
-            isAdmin()
-            || isChiefArbiterUser()
-            || canOperateBoard(get(/databases/$(database)/documents/tournaments/$(tournamentId)/matches/$(incoming().matchId)).data)
-          );
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && canCreateHistory(tournamentId);
 
         allow update: if false;
-        allow delete: if (isAdmin() || isChiefArbiterUser())
+        allow delete: if isAdminOrChief()
           && isValidId(tournamentId)
           && isValidId(historyId)
           && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
