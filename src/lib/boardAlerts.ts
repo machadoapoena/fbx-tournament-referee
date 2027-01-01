@@ -11,6 +11,38 @@ export const BOARD_ALERT_PRESETS = [
 
 export const DEFAULT_BOARD_ALERT_MESSAGE = BOARD_ALERT_PRESETS[0];
 
+const ALERT_VIBRATE_PATTERN: number[] = [260, 110, 260, 110, 320];
+
+let sharedAudioContext: AudioContext | null = null;
+
+function getAudioContextConstructor(): typeof AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  return (
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext ||
+    null
+  );
+}
+
+/**
+ * Unlocks Web Audio on mobile browsers (iOS Safari / Android Chrome)
+ * during a real user gesture so subsequent async Firestore alerts can chime.
+ */
+export function unlockAlertAudio(): void {
+  try {
+    const AudioCtx = getAudioContextConstructor();
+    if (!AudioCtx) return;
+    if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+      sharedAudioContext = new AudioCtx();
+    }
+    if (sharedAudioContext.state === 'suspended') {
+      void sharedAudioContext.resume().catch(() => {});
+    }
+  } catch {
+    // Ignore audio context errors
+  }
+}
+
 export function isAlertForArbiter(alert: BoardAlertRecord, uid: string): boolean {
   if (!uid) return false;
   if (alert.status === 'RESOLVIDO') return false;
@@ -51,34 +83,42 @@ export function formatAlertRelativeTime(value: unknown): string {
   return `há ${diffHr} h`;
 }
 
-export function vibrateAlert(): void {
+export function isVibrationSupported(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+}
+
+export function vibrateAlert(): boolean {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate([140, 80, 140]);
+      return navigator.vibrate(ALERT_VIBRATE_PATTERN);
     }
   } catch {
     // Ignore unsupported or blocked vibration
   }
+  return false;
 }
 
 export function playAlertChime(): void {
   try {
-    if (typeof window === 'undefined') return;
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx = getAudioContextConstructor();
     if (!AudioCtx) return;
 
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
+    if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+      sharedAudioContext = new AudioCtx();
+    }
+    const ctx = sharedAudioContext;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
 
+    const now = ctx.currentTime;
     const playTone = (freq: number, start: number, duration: number) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, start);
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -87,11 +127,7 @@ export function playAlertChime(): void {
     };
 
     playTone(880, now, 0.16);
-    playTone(1174.66, now + 0.14, 0.22);
-
-    window.setTimeout(() => {
-      void ctx.close().catch(() => {});
-    }, 650);
+    playTone(1174.66, now + 0.15, 0.24);
   } catch {
     // Ignore autoplay restrictions
   }
@@ -117,26 +153,63 @@ export async function requestBrowserNotificationPermission(): Promise<
   }
 }
 
-export function showBrowserBoardNotification(
+/**
+ * Displays a native OS notification.
+ * Prefers ServiceWorkerRegistration.showNotification() because Android Chrome
+ * rejects `new Notification()` with Illegal Constructor, and SW notifications
+ * natively trigger system vibration & notification tray alerts on Android.
+ */
+export async function showBrowserBoardNotification(
   alert: BoardAlertRecord,
   tournamentName?: string,
   onClickFocus?: () => void,
-): void {
+): Promise<void> {
   if (!isBrowserNotificationSupported()) return;
   if (window.Notification.permission !== 'granted') return;
 
-  try {
-    const boardLabel = String(alert.boardNumber).padStart(2, '0');
-    const title = `Mesa ${boardLabel} (Rodada ${alert.roundNumber}) — Coletar resultado`;
-    const bodyParts = [
-      `${alert.whitePlayerName} × ${alert.blackPlayerName}`,
-      alert.message,
-      tournamentName ? tournamentName : '',
-    ].filter(Boolean);
+  const boardLabel = String(alert.boardNumber).padStart(2, '0');
+  const title = `Mesa ${boardLabel} (Rodada ${alert.roundNumber}) — Coletar resultado`;
+  const bodyParts = [
+    `${alert.whitePlayerName} × ${alert.blackPlayerName}`,
+    alert.message,
+    tournamentName || '',
+  ].filter(Boolean);
+  const body = bodyParts.join('\n');
+  const tag = `board-alert-${alert.tournamentId}-${alert.matchId}`;
 
+  // 1. Prefer Service Worker showNotification (required on Android Chrome, supports native vibrate)
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    try {
+      const reg =
+        (await navigator.serviceWorker.getRegistration()) ||
+        (await Promise.race<ServiceWorkerRegistration | undefined>([
+          navigator.serviceWorker.ready,
+          new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 500)),
+        ]));
+
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag,
+          renotify: true,
+          vibrate: ALERT_VIBRATE_PATTERN,
+          requireInteraction: false,
+        } as NotificationOptions);
+        return;
+      }
+    } catch {
+      // Fall through to window.Notification
+    }
+  }
+
+  // 2. Fallback for desktop browsers without active SW
+  try {
     const notification = new window.Notification(title, {
-      body: bodyParts.join('\n'),
-      tag: `board-alert-${alert.tournamentId}-${alert.matchId}`,
+      body,
+      icon: '/pwa-192x192.png',
+      tag,
       renotify: true,
     } as NotificationOptions);
 
@@ -150,7 +223,7 @@ export function showBrowserBoardNotification(
       notification.close();
     };
   } catch {
-    // Ignore browser-specific Notification construction failures (e.g. mobile Safari)
+    // Ignore browser-specific Notification construction failures
   }
 }
 

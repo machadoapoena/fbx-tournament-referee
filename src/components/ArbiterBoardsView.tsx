@@ -13,6 +13,7 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  Bell,
   BellRing,
   CheckCircle2,
   CircleDashed,
@@ -41,7 +42,15 @@ import {
   isNonPlayableMatch,
   type PlayerOutcome,
 } from '../lib/matchOutcomes';
-import { resolveBoardAlert } from '../lib/boardAlerts';
+import {
+  getBrowserNotificationPermission,
+  isVibrationSupported,
+  playAlertChime,
+  requestBrowserNotificationPermission,
+  resolveBoardAlert,
+  unlockAlertAudio,
+  vibrateAlert,
+} from '../lib/boardAlerts';
 import {
   MATCH_STATUS_LABELS,
   PRIMARY_RESULT_OPTIONS,
@@ -50,6 +59,7 @@ import {
   type MatchRecord,
   type MatchStatus,
 } from '../types/chessArbiter';
+import { ALERT_SOUND_EVENT, ALERT_SOUND_PREF_KEY } from './BoardAlertsBanner';
 import { ChessBoardIcon, ChessPawnIcon } from './ChessEmblem';
 import { FederationBadge } from './FederationBadge';
 import { PlayerOutcomeTag } from './PlayerOutcomeTag';
@@ -204,6 +214,70 @@ export function ArbiterBoardsView({
       return false;
     }
   });
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
+    () => getBrowserNotificationPermission(),
+  );
+  const [alertSoundEnabled, setAlertSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(ALERT_SOUND_PREF_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    const syncPrefs = () => {
+      setNotifPermission(getBrowserNotificationPermission());
+      try {
+        setAlertSoundEnabled(localStorage.getItem(ALERT_SOUND_PREF_KEY) === 'true');
+      } catch {
+        // Ignore
+      }
+    };
+    window.addEventListener(ALERT_SOUND_EVENT, syncPrefs);
+    return () => window.removeEventListener(ALERT_SOUND_EVENT, syncPrefs);
+  }, []);
+
+  const handleConfigureAlerts = async () => {
+    unlockAlertAudio();
+    const vibrated = vibrateAlert();
+
+    if (notifPermission === 'default') {
+      const result = await requestBrowserNotificationPermission();
+      setNotifPermission(result);
+      window.dispatchEvent(new Event(ALERT_SOUND_EVENT));
+      if (result === 'granted') {
+        setFeedback({
+          type: 'success',
+          text: isVibrationSupported()
+            ? 'Avisos ativados! Este aparelho vibrará e exibirá notificação quando a Mesa Principal chamar.'
+            : 'Avisos ativados! Em iPhone/iOS a vibração pela web não é liberada pela Apple — se quiser aviso audível, ative também o som.',
+        });
+        return;
+      }
+    }
+
+    // Toggle sound if notifications are already granted, denied, or unsupported
+    const nextSound = !alertSoundEnabled;
+    setAlertSoundEnabled(nextSound);
+    try {
+      localStorage.setItem(ALERT_SOUND_PREF_KEY, String(nextSound));
+    } catch {
+      // Ignore
+    }
+    window.dispatchEvent(new Event(ALERT_SOUND_EVENT));
+    if (nextSound) {
+      playAlertChime();
+    }
+    setFeedback({
+      type: 'success',
+      text: nextSound
+        ? vibrated
+          ? 'Alertas com som e vibração ativados.'
+          : 'Som de alerta ativado para novos chamados da Mesa Principal.'
+        : 'Som de alerta silenciado (os chamados continuam aparecendo na tela).',
+    });
+  };
   const { supported: wakeLockSupported, active: wakeLockActive } = useWakeLock(keepScreenAwake);
   const [expandedWoIds, setExpandedWoIds] = useState<Record<string, boolean>>({});
   const [undoToast, setUndoToast] = useState<{
@@ -834,6 +908,37 @@ export function ArbiterBoardsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleConfigureAlerts()}
+              aria-pressed={notifPermission === 'granted' || alertSoundEnabled}
+              title={
+                notifPermission === 'default'
+                  ? 'Ativar notificações e vibração para chamados da Mesa Principal'
+                  : alertSoundEnabled
+                    ? 'Avisos ativos com som (toque para silenciar o som)'
+                    : 'Avisos silenciosos (toque para ativar som de alerta)'
+              }
+              className={`min-h-[40px] sm:min-h-[38px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                notifPermission === 'granted' || alertSoundEnabled
+                  ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              {notifPermission === 'granted' || alertSoundEnabled ? (
+                <BellRing className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Bell className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {notifPermission === 'default'
+                  ? 'Ativar avisos'
+                  : alertSoundEnabled
+                    ? 'Avisos (Som)'
+                    : 'Avisos'}
+              </span>
+            </button>
+
             {wakeLockSupported && (
               <button
                 type="button"
