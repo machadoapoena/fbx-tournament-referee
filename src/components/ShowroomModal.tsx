@@ -1356,11 +1356,13 @@ export function ShowroomModal({
     };
   }, [open, isTvMode]);
 
+  const hasActiveBoardMatches = activeMatches.length > 0;
+
   // TV Mode smooth auto-scroll through the boards Grid/List from top to bottom
   useEffect(() => {
     if (!open || !isTvMode || viewTab !== 'BOARDS') return;
     if (allowSelection && (loadingTournaments || loadingMatches)) return;
-    if (loadError || filteredBoardMatches.length === 0) return;
+    if (loadError || !hasActiveBoardMatches) return;
     if (tvBoardsAutoScrollPaused) return;
 
     const el = boardListScrollRef.current;
@@ -1374,78 +1376,87 @@ export function ShowroomModal({
     let rafId = 0;
     let lastTime = performance.now();
     let virtualTop = el.scrollTop;
-    let lastAppliedScrollTop = el.scrollTop;
     let phase: 'TOP_PAUSE' | 'SCROLLING' | 'BOTTOM_PAUSE' =
       el.scrollTop <= 4 ? 'TOP_PAUSE' : 'SCROLLING';
     let phaseElapsedMs = 0;
     let manualHoldMs = 0;
 
+    const onManualScrollIntent = () => {
+      manualHoldMs = MANUAL_HOLD_MS;
+    };
+
+    el.addEventListener('wheel', onManualScrollIntent, { passive: true });
+    el.addEventListener('touchstart', onManualScrollIntent, { passive: true });
+    el.addEventListener('touchmove', onManualScrollIntent, { passive: true });
+    el.addEventListener('pointerdown', onManualScrollIntent, { passive: true });
+
     const step = (now: number) => {
-      const dtMs = Math.min(100, Math.max(0, now - lastTime));
+      // Cap frame delta (~2 frames) so background React renders/polls never cause jumps
+      const dtMs = Math.min(34, Math.max(0, now - lastTime));
       lastTime = now;
 
       const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
       if (maxScroll <= 4) {
+        virtualTop = 0;
+        phase = 'TOP_PAUSE';
+        phaseElapsedMs = 0;
+        rafId = window.requestAnimationFrame(step);
+        return;
+      }
+
+      // Keep virtualTop safely inside dynamic maxScroll (e.g. when filter bar hides/shows)
+      if (virtualTop > maxScroll) {
+        virtualTop = maxScroll;
+      }
+
+      // While user is actively scrolling manually, follow their exact scrollTop without fighting
+      if (manualHoldMs > 0) {
+        manualHoldMs = Math.max(0, manualHoldMs - dtMs);
+        virtualTop = el.scrollTop;
+        if (el.scrollTop <= 4) {
+          phase = 'TOP_PAUSE';
+          phaseElapsedMs = 0;
+        } else if (el.scrollTop >= maxScroll - 2) {
+          phase = 'BOTTOM_PAUSE';
+          phaseElapsedMs = 0;
+        } else {
+          phase = 'SCROLLING';
+        }
+        rafId = window.requestAnimationFrame(step);
+        return;
+      }
+
+      // Detect programmatic reset to top (e.g. "Topo" button or filter/round change)
+      if (phase !== 'TOP_PAUSE' && el.scrollTop <= 2 && virtualTop > 16) {
+        virtualTop = 0;
+        phase = 'TOP_PAUSE';
+        phaseElapsedMs = 0;
         rafId = window.requestAnimationFrame(step);
         return;
       }
 
       if (phase === 'TOP_PAUSE') {
-        if (el.scrollTop > 4) {
+        phaseElapsedMs += dtMs;
+        if (phaseElapsedMs >= TOP_PAUSE_MS) {
           phase = 'SCROLLING';
           virtualTop = el.scrollTop;
-          lastAppliedScrollTop = el.scrollTop;
           phaseElapsedMs = 0;
-          manualHoldMs = MANUAL_HOLD_MS;
-        } else {
-          phaseElapsedMs += dtMs;
-          if (phaseElapsedMs >= TOP_PAUSE_MS) {
-            phase = 'SCROLLING';
-            virtualTop = el.scrollTop;
-            lastAppliedScrollTop = el.scrollTop;
-            phaseElapsedMs = 0;
-          }
         }
       } else if (phase === 'SCROLLING') {
-        // Respect manual wheel/touch scrolling smoothly with a brief hold
-        if (Math.abs(el.scrollTop - lastAppliedScrollTop) > 4) {
-          virtualTop = el.scrollTop;
-          lastAppliedScrollTop = el.scrollTop;
-          if (el.scrollTop <= 4) {
-            phase = 'TOP_PAUSE';
-            phaseElapsedMs = 0;
-            manualHoldMs = 0;
-          } else {
-            manualHoldMs = MANUAL_HOLD_MS;
-          }
-        } else if (manualHoldMs > 0) {
-          manualHoldMs = Math.max(0, manualHoldMs - dtMs);
-        } else {
-          virtualTop = Math.min(maxScroll, virtualTop + (SCROLL_SPEED_PX_PER_SEC * dtMs) / 1000);
-          el.scrollTop = virtualTop;
-          lastAppliedScrollTop = el.scrollTop;
+        virtualTop = Math.min(maxScroll, virtualTop + (SCROLL_SPEED_PX_PER_SEC * dtMs) / 1000);
+        el.scrollTop = virtualTop;
 
-          if (virtualTop >= maxScroll - 1 || el.scrollTop >= maxScroll - 1) {
-            phase = 'BOTTOM_PAUSE';
-            phaseElapsedMs = 0;
-          }
+        if (virtualTop >= maxScroll - 1 || el.scrollTop >= maxScroll - 1) {
+          phase = 'BOTTOM_PAUSE';
+          phaseElapsedMs = 0;
         }
       } else if (phase === 'BOTTOM_PAUSE') {
-        if (el.scrollTop < maxScroll - 12) {
-          phase = 'SCROLLING';
-          virtualTop = el.scrollTop;
-          lastAppliedScrollTop = el.scrollTop;
+        phaseElapsedMs += dtMs;
+        if (phaseElapsedMs >= BOTTOM_PAUSE_MS) {
+          el.scrollTop = 0;
+          virtualTop = 0;
+          phase = 'TOP_PAUSE';
           phaseElapsedMs = 0;
-          manualHoldMs = MANUAL_HOLD_MS;
-        } else {
-          phaseElapsedMs += dtMs;
-          if (phaseElapsedMs >= BOTTOM_PAUSE_MS) {
-            el.scrollTop = 0;
-            virtualTop = 0;
-            lastAppliedScrollTop = 0;
-            phase = 'TOP_PAUSE';
-            phaseElapsedMs = 0;
-          }
         }
       }
 
@@ -1453,7 +1464,13 @@ export function ShowroomModal({
     };
 
     rafId = window.requestAnimationFrame(step);
-    return () => window.cancelAnimationFrame(rafId);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      el.removeEventListener('wheel', onManualScrollIntent);
+      el.removeEventListener('touchstart', onManualScrollIntent);
+      el.removeEventListener('touchmove', onManualScrollIntent);
+      el.removeEventListener('pointerdown', onManualScrollIntent);
+    };
   }, [
     open,
     isTvMode,
@@ -1462,7 +1479,7 @@ export function ShowroomModal({
     loadingTournaments,
     loadingMatches,
     loadError,
-    filteredBoardMatches.length,
+    hasActiveBoardMatches,
     boardLayout,
     boardStatusFilter,
     activeTournamentId,
@@ -2835,7 +2852,7 @@ export function ShowroomModal({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0 min-h-[30px]">
                       {totalCarouselPages > 1 && (
                         <>
                           <span className="text-[11px] font-mono text-slate-400 hidden sm:inline">
@@ -2955,7 +2972,7 @@ export function ShowroomModal({
                               key={slide.id}
                               className={`rounded-xl border border-slate-800/90 flex flex-col justify-between gap-3 ${
                                 isTvMode
-                                  ? 'bg-slate-950/75 p-4 sm:p-5'
+                                  ? 'bg-slate-950/75 p-4 sm:p-5 min-h-[168px]'
                                   : 'bg-slate-900/80 p-3.5 sm:p-4'
                               }`}
                             >
@@ -2987,21 +3004,25 @@ export function ShowroomModal({
                                       }
                                     />
                                     <div className="min-w-0 flex-1 space-y-1">
-                                      <div className="flex flex-wrap items-center gap-1.5">
+                                      <div
+                                        className={`flex items-center gap-1.5 min-w-0 ${
+                                          isTvMode ? 'flex-nowrap' : 'flex-wrap'
+                                        }`}
+                                      >
                                         {outcomes.white && (
                                           <PlayerOutcomeTag outcome={outcomes.white} compact />
                                         )}
                                         {slide.whiteTitle && (
-                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold leading-none">
+                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold leading-none shrink-0">
                                             {slide.whiteTitle}
                                           </span>
                                         )}
                                         {isTvMode || isNonPlayableMatch(slide) ? (
                                           <span
-                                            className={`font-display font-bold text-white leading-snug break-words ${
+                                            className={`font-display font-bold text-white leading-snug ${
                                               isTvMode
-                                                ? 'text-lg sm:text-xl xl:text-2xl'
-                                                : 'text-sm sm:text-base'
+                                                ? 'text-lg sm:text-xl xl:text-2xl truncate min-w-0'
+                                                : 'text-sm sm:text-base break-words'
                                             }`}
                                           >
                                             {slide.whitePlayerName}
@@ -3051,16 +3072,22 @@ export function ShowroomModal({
                                           </button>
                                         )}
                                       </div>
-                                      {whiteFed && (
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                          <FederationBadge
-                                            code={whiteFed}
-                                            showCode
-                                            showName={isTvMode}
-                                            size="xs"
-                                            codeClassName="font-mono text-[11px] text-slate-300"
-                                            nameClassName="text-[11px] text-slate-400"
-                                          />
+                                      {(whiteFed || isTvMode) && (
+                                        <div
+                                          className={`flex items-center gap-2 ${
+                                            isTvMode ? 'h-4 overflow-hidden' : 'flex-wrap'
+                                          }`}
+                                        >
+                                          {whiteFed && (
+                                            <FederationBadge
+                                              code={whiteFed}
+                                              showCode
+                                              showName={isTvMode}
+                                              size="xs"
+                                              codeClassName="font-mono text-[11px] text-slate-300"
+                                              nameClassName="text-[11px] text-slate-400 truncate"
+                                            />
+                                          )}
                                         </div>
                                       )}
                                     </div>
@@ -3079,21 +3106,25 @@ export function ShowroomModal({
                                       }
                                     />
                                     <div className="min-w-0 flex-1 space-y-1">
-                                      <div className="flex flex-wrap items-center gap-1.5">
+                                      <div
+                                        className={`flex items-center gap-1.5 min-w-0 ${
+                                          isTvMode ? 'flex-nowrap' : 'flex-wrap'
+                                        }`}
+                                      >
                                         {outcomes.black && (
                                           <PlayerOutcomeTag outcome={outcomes.black} compact />
                                         )}
                                         {slide.blackTitle && (
-                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold leading-none">
+                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold leading-none shrink-0">
                                             {slide.blackTitle}
                                           </span>
                                         )}
                                         {isTvMode || isNonPlayableMatch(slide) ? (
                                           <span
-                                            className={`font-display font-bold text-white leading-snug break-words ${
+                                            className={`font-display font-bold text-white leading-snug ${
                                               isTvMode
-                                                ? 'text-lg sm:text-xl xl:text-2xl'
-                                                : 'text-sm sm:text-base'
+                                                ? 'text-lg sm:text-xl xl:text-2xl truncate min-w-0'
+                                                : 'text-sm sm:text-base break-words'
                                             }`}
                                           >
                                             {slide.blackPlayerName}
@@ -3143,16 +3174,22 @@ export function ShowroomModal({
                                           </button>
                                         )}
                                       </div>
-                                      {blackFed && (
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                          <FederationBadge
-                                            code={blackFed}
-                                            showCode
-                                            showName={isTvMode}
-                                            size="xs"
-                                            codeClassName="font-mono text-[11px] text-slate-300"
-                                            nameClassName="text-[11px] text-slate-400"
-                                          />
+                                      {(blackFed || isTvMode) && (
+                                        <div
+                                          className={`flex items-center gap-2 ${
+                                            isTvMode ? 'h-4 overflow-hidden' : 'flex-wrap'
+                                          }`}
+                                        >
+                                          {blackFed && (
+                                            <FederationBadge
+                                              code={blackFed}
+                                              showCode
+                                              showName={isTvMode}
+                                              size="xs"
+                                              codeClassName="font-mono text-[11px] text-slate-300"
+                                              nameClassName="text-[11px] text-slate-400 truncate"
+                                            />
+                                          )}
                                         </div>
                                       )}
                                     </div>
@@ -3604,7 +3641,7 @@ export function ShowroomModal({
                   ref={boardListScrollRef}
                   className={
                     isTvMode
-                      ? `flex-1 min-h-0 overflow-y-auto no-scrollbar -mx-1.5 px-1.5 pt-1 ${
+                      ? `flex-1 min-h-0 overflow-y-auto no-scrollbar [overflow-anchor:none] -mx-1.5 px-1.5 pt-1 ${
                           showTvQr && tvQrDataUrl ? 'pb-36 sm:pb-44' : 'pb-6'
                         }`
                       : ''
