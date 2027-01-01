@@ -10,6 +10,8 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  Bell,
+  BellOff,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -67,6 +69,17 @@ interface ShowroomModalProps {
   initialTournamentId?: string;
   initialRoundNumber?: number;
   initialTab?: 'BOARDS' | 'STANDINGS';
+}
+
+interface TvResultAlert {
+  key: string;
+  boardNumber: number;
+  whitePlayerName: string;
+  blackPlayerName: string;
+  whiteTitle?: string;
+  blackTitle?: string;
+  result: string;
+  isCorrection?: boolean;
 }
 
 function normalizeSearchText(value: string): string {
@@ -145,6 +158,8 @@ export function ShowroomModal({
   const [linkCopied, setLinkCopied] = useState(false);
   const [tvAutoRotateTabs, setTvAutoRotateTabs] = useState(false);
   const [tvWakeLockEnabled, setTvWakeLockEnabled] = useState(true);
+  const [tvAlertsEnabled, setTvAlertsEnabled] = useState(true);
+  const [tvAlertQueue, setTvAlertQueue] = useState<TvResultAlert[]>([]);
   const [showTvQr, setShowTvQr] = useState(true);
   const [tvQrDataUrl, setTvQrDataUrl] = useState('');
   const [boardSearch, setBoardSearch] = useState('');
@@ -155,6 +170,15 @@ export function ShowroomModal({
   const [selectedPlayer, setSelectedPlayer] = useState<SelectedShowroomPlayer | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nativeFullscreenRef = useRef(false);
+  const seenApprovedContextRef = useRef<{
+    key: string;
+    initialized: boolean;
+    approvedMap: Map<string, string>;
+  }>({
+    key: '',
+    initialized: false,
+    approvedMap: new Map(),
+  });
   const fullscreenSupported = useMemo(() => isBrowserFullscreenSupported(), []);
 
   const { supported: wakeLockSupported, active: wakeLockActive } = useWakeLock(
@@ -1250,6 +1274,112 @@ export function ShowroomModal({
     };
   }, [open, isTvMode, showTvQr, activeTournamentId]);
 
+  // Detect newly approved boards in real time while TV Mode is active
+  useEffect(() => {
+    if (!open || !isTvMode) {
+      seenApprovedContextRef.current = {
+        key: '',
+        initialized: false,
+        approvedMap: new Map(),
+      };
+      setTvAlertQueue([]);
+      return;
+    }
+
+    const contextKey = `${activeTournamentId || 'external'}:${activeRoundNumber}`;
+    if (seenApprovedContextRef.current.key !== contextKey) {
+      seenApprovedContextRef.current = {
+        key: contextKey,
+        initialized: false,
+        approvedMap: new Map(),
+      };
+      setTvAlertQueue([]);
+    }
+
+    if (allowSelection && (loadingTournaments || loadingMatches || !hasResolvedRound)) {
+      return;
+    }
+
+    const currentApproved = new Map<string, string>();
+    for (const m of activeMatches) {
+      if (!isNonPlayableMatch(m) && m.status === 'APROVADO' && m.submittedResult) {
+        currentApproved.set(m.id, m.submittedResult);
+      }
+    }
+
+    if (!seenApprovedContextRef.current.initialized) {
+      seenApprovedContextRef.current = {
+        key: contextKey,
+        initialized: true,
+        approvedMap: currentApproved,
+      };
+      return;
+    }
+
+    const prevMap = seenApprovedContextRef.current.approvedMap;
+    const newlyApproved: TvResultAlert[] = [];
+
+    for (const m of activeMatches) {
+      if (isNonPlayableMatch(m) || m.status !== 'APROVADO' || !m.submittedResult) {
+        continue;
+      }
+      const prevResult = prevMap.get(m.id);
+      if (prevResult !== m.submittedResult) {
+        newlyApproved.push({
+          key: `${m.id}:${m.submittedResult}:${Date.now()}`,
+          boardNumber: m.boardNumber,
+          whitePlayerName: m.whitePlayerName,
+          blackPlayerName: m.blackPlayerName,
+          whiteTitle: m.whiteTitle,
+          blackTitle: m.blackTitle,
+          result: m.submittedResult,
+          isCorrection: Boolean(prevResult),
+        });
+      }
+    }
+
+    seenApprovedContextRef.current.approvedMap = currentApproved;
+
+    if (tvAlertsEnabled && newlyApproved.length > 0) {
+      newlyApproved.sort((a, b) => a.boardNumber - b.boardNumber);
+      setTvAlertQueue((prev) => {
+        const existingSignatures = new Set(prev.map((item) => `${item.boardNumber}:${item.result}`));
+        const uniqueNext = newlyApproved.filter(
+          (item) => !existingSignatures.has(`${item.boardNumber}:${item.result}`),
+        );
+        if (uniqueNext.length === 0) return prev;
+        return [...prev, ...uniqueNext].slice(0, 30);
+      });
+    }
+  }, [
+    open,
+    isTvMode,
+    activeTournamentId,
+    activeRoundNumber,
+    allowSelection,
+    loadingTournaments,
+    loadingMatches,
+    hasResolvedRound,
+    activeMatches,
+    tvAlertsEnabled,
+  ]);
+
+  useEffect(() => {
+    if (!tvAlertsEnabled) {
+      setTvAlertQueue([]);
+    }
+  }, [tvAlertsEnabled]);
+
+  const activeTvAlert = isTvMode && tvAlertsEnabled ? tvAlertQueue[0] ?? null : null;
+
+  useEffect(() => {
+    if (!open || !isTvMode || !tvAlertsEnabled || !activeTvAlert) return;
+    const timer = window.setTimeout(() => {
+      setTvAlertQueue((prev) => prev.slice(1));
+    }, 7500);
+    return () => window.clearTimeout(timer);
+  }, [open, isTvMode, tvAlertsEnabled, activeTvAlert]);
+
   if (!open) return null;
 
   const totalSlides = showroomSlides.length;
@@ -1435,6 +1565,36 @@ export function ShowroomModal({
                 >
                   <Sun className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden md:inline">Tela ativa</span>
+                </button>
+              )}
+
+              {isTvMode && (
+                <button
+                  type="button"
+                  onClick={() => setTvAlertsEnabled((prev) => !prev)}
+                  aria-pressed={tvAlertsEnabled}
+                  aria-label={
+                    tvAlertsEnabled
+                      ? 'Desativar alertas de resultados na TV'
+                      : 'Ativar alertas de resultados na TV'
+                  }
+                  title={
+                    tvAlertsEnabled
+                      ? 'Alertas ao vivo de resultados aprovados ligados'
+                      : 'Alertas ao vivo de resultados aprovados desligados'
+                  }
+                  className={`inline-flex min-h-[40px] sm:min-h-[38px] items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
+                    tvAlertsEnabled
+                      ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-200'
+                      : 'bg-slate-900 hover:bg-slate-800 text-slate-400 border-slate-700'
+                  }`}
+                >
+                  {tvAlertsEnabled ? (
+                    <Bell className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <BellOff className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="hidden md:inline">Alertas</span>
                 </button>
               )}
 
@@ -3415,6 +3575,98 @@ export function ShowroomModal({
             </>
           )}
         </div>
+
+        {/* Live Newly Approved Match Alert Overlay in TV Mode */}
+        <AnimatePresence mode="wait">
+          {activeTvAlert && (() => {
+            const alertOutcomes = getPlayerOutcomes(activeTvAlert.result);
+            const queuedAhead = Math.max(0, tvAlertQueue.length - 1);
+            return (
+              <motion.div
+                key={activeTvAlert.key}
+                initial={{ opacity: 0, y: 20, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 12, scale: 0.97 }}
+                transition={{ duration: 0.25, ease: 'easeOut' }}
+                role="status"
+                aria-live="polite"
+                className="absolute top-20 left-3 right-3 sm:top-auto sm:bottom-5 sm:left-5 sm:right-auto sm:w-[440px] sm:max-w-[calc(100vw-13rem)] z-40 rounded-2xl bg-slate-950/95 backdrop-blur-md border border-emerald-500/50 shadow-2xl overflow-hidden select-none"
+              >
+                <div className="px-4 py-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                        {activeTvAlert.isCorrection ? 'Placar atualizado' : 'Resultado aprovado'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono font-bold text-white tabular-nums shrink-0">
+                        Mesa {String(activeTvAlert.boardNumber).padStart(2, '0')}
+                      </span>
+                      {queuedAhead > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-semibold text-emerald-200 tabular-nums shrink-0">
+                          +{queuedAhead}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTvAlertQueue((prev) => prev.slice(1))}
+                      aria-label="Dispensar alerta"
+                      title="Dispensar alerta"
+                      className="w-6 h-6 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2.5">
+                    <div className="min-w-0 flex items-center gap-1.5">
+                      {alertOutcomes.white && (
+                        <PlayerOutcomeTag outcome={alertOutcomes.white} compact />
+                      )}
+                      {activeTvAlert.whiteTitle && (
+                        <span className="text-[10px] font-mono font-bold px-1 py-0.5 rounded bg-amber-400/15 text-amber-300 border border-amber-400/30 shrink-0">
+                          {activeTvAlert.whiteTitle}
+                        </span>
+                      )}
+                      <span className="text-xs sm:text-sm font-semibold text-white truncate">
+                        {activeTvAlert.whitePlayerName}
+                      </span>
+                    </div>
+
+                    <div className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 font-mono text-sm sm:text-base font-bold text-emerald-200 tabular-nums whitespace-nowrap text-center">
+                      {activeTvAlert.result}
+                    </div>
+
+                    <div className="min-w-0 flex items-center justify-end gap-1.5">
+                      {alertOutcomes.black && (
+                        <PlayerOutcomeTag outcome={alertOutcomes.black} compact />
+                      )}
+                      {activeTvAlert.blackTitle && (
+                        <span className="text-[10px] font-mono font-bold px-1 py-0.5 rounded bg-amber-400/15 text-amber-300 border border-amber-400/30 shrink-0">
+                          {activeTvAlert.blackTitle}
+                        </span>
+                      )}
+                      <span className="text-xs sm:text-sm font-semibold text-white truncate">
+                        {activeTvAlert.blackPlayerName}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="h-1 w-full bg-slate-800/90 overflow-hidden">
+                  <motion.div
+                    initial={{ scaleX: 1 }}
+                    animate={{ scaleX: 0 }}
+                    transition={{ duration: 7.5, ease: 'linear' }}
+                    style={{ transformOrigin: 'left' }}
+                    className="h-full w-full bg-emerald-400"
+                  />
+                </div>
+              </motion.div>
+            );
+          })()}
+        </AnimatePresence>
 
         {/* Floating Bottom-Right QR Code Overlay in TV Mode */}
         {isTvMode && showTvQr && tvQrDataUrl && (
