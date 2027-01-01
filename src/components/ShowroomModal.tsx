@@ -1772,6 +1772,10 @@ export function ShowroomModal({
   const isTvBoardsPinnedLayout =
     isTvMode && viewTab === 'BOARDS' && !loadError && !isLoading && activeMatches.length > 0;
   const isTvUiHidden = isTvMode && tvControlsHidden;
+  const hasAnySlideFederation =
+    standingsFedByStartNumber.size > 0 ||
+    standingsFedByName.size > 0 ||
+    showroomSlides.some((s) => Boolean(s.whiteFederation || s.blackFederation));
 
   return (
     <div
@@ -2970,14 +2974,16 @@ export function ShowroomModal({
                           return (
                             <div
                               key={slide.id}
-                              className={`rounded-xl border border-slate-800/90 flex flex-col justify-between gap-3 ${
+                              className={`rounded-xl border border-slate-800/90 flex flex-col gap-2.5 ${
                                 isTvMode
-                                  ? 'bg-slate-950/75 p-4 sm:p-5 min-h-[168px]'
-                                  : 'bg-slate-900/80 p-3.5 sm:p-4'
+                                  ? `bg-slate-950/75 p-4 sm:px-5 sm:py-4 ${
+                                      hasAnySlideFederation ? 'h-[178px]' : 'h-[146px]'
+                                    }`
+                                  : 'bg-slate-900/80 p-3.5 sm:p-4 justify-between gap-3'
                               }`}
                             >
                               {/* Individual Match Header */}
-                              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+                              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800/80 shrink-0">
                                 <span
                                   className={`font-mono font-bold tracking-wider text-emerald-300 ${
                                     isTvMode ? 'text-xs sm:text-sm' : 'text-[11px] sm:text-xs'
@@ -2991,19 +2997,19 @@ export function ShowroomModal({
                               </div>
 
                               {/* Players Stack + Score Box */}
-                              <div className="flex items-center justify-between gap-3 sm:gap-4 min-w-0">
-                                <div className="flex-1 min-w-0 space-y-2.5">
+                              <div className="flex-1 flex items-center justify-between gap-3 sm:gap-4 min-w-0">
+                                <div className={`flex-1 min-w-0 ${isTvMode ? 'space-y-2' : 'space-y-2.5'}`}>
                                   {/* White Player */}
-                                  <div className="flex items-start gap-2.5 min-w-0">
+                                  <div className="flex items-center gap-2.5 min-w-0">
                                     <ChessPawnIcon
                                       pieceColor="white"
                                       className={
                                         isTvMode
-                                          ? 'w-7 h-7 shrink-0 mt-0.5'
-                                          : 'w-5 h-5 sm:w-6 sm:h-6 shrink-0 mt-0.5'
+                                          ? 'w-7 h-7 shrink-0'
+                                          : 'w-5 h-5 sm:w-6 sm:h-6 shrink-0'
                                       }
                                     />
-                                    <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="min-w-0 flex-1 space-y-0.5">
                                       <div
                                         className={`flex items-center gap-1.5 min-w-0 ${
                                           isTvMode ? 'flex-nowrap' : 'flex-wrap'
@@ -3072,22 +3078,20 @@ export function ShowroomModal({
                                           </button>
                                         )}
                                       </div>
-                                      {(whiteFed || isTvMode) && (
+                                      {whiteFed && (
                                         <div
                                           className={`flex items-center gap-2 ${
                                             isTvMode ? 'h-4 overflow-hidden' : 'flex-wrap'
                                           }`}
                                         >
-                                          {whiteFed && (
-                                            <FederationBadge
-                                              code={whiteFed}
-                                              showCode
-                                              showName={isTvMode}
-                                              size="xs"
-                                              codeClassName="font-mono text-[11px] text-slate-300"
-                                              nameClassName="text-[11px] text-slate-400 truncate"
-                                            />
-                                          )}
+                                          <FederationBadge
+                                            code={whiteFed}
+                                            showCode
+                                            showName={isTvMode}
+                                            size="xs"
+                                            codeClassName="font-mono text-[11px] text-slate-300"
+                                            nameClassName="text-[11px] text-slate-400 truncate"
+                                          />
                                         </div>
                                       )}
                                     </div>
@@ -3096,16 +3100,16 @@ export function ShowroomModal({
                                   <div className="border-t border-slate-800/70" />
 
                                   {/* Black Player */}
-                                  <div className="flex items-start gap-2.5 min-w-0">
+                                  <div className="flex items-center gap-2.5 min-w-0">
                                     <ChessPawnIcon
                                       pieceColor="black"
                                       className={
                                         isTvMode
-                                          ? 'w-7 h-7 shrink-0 mt-0.5'
-                                          : 'w-5 h-5 sm:w-6 sm:h-6 shrink-0 mt-0.5'
+                                          ? 'w-7 h-7 shrink-0'
+                                          : 'w-5 h-5 sm:w-6 sm:h-6 shrink-0'
                                       }
                                     />
-                                    <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="min-w-0 flex-1 space-y-0.5">
                                       <div
                                         className={`flex items-center gap-1.5 min-w-0 ${
                                           isTvMode ? 'flex-nowrap' : 'flex-wrap'
@@ -3174,22 +3178,20 @@ export function ShowroomModal({
                                           </button>
                                         )}
                                       </div>
-                                      {(blackFed || isTvMode) && (
+                                      {blackFed && (
                                         <div
                                           className={`flex items-center gap-2 ${
                                             isTvMode ? 'h-4 overflow-hidden' : 'flex-wrap'
                                           }`}
                                         >
-                                          {blackFed && (
-                                            <FederationBadge
-                                              code={blackFed}
-                                              showCode
-                                              showName={isTvMode}
-                                              size="xs"
-                                              codeClassName="font-mono text-[11px] text-slate-300"
-                                              nameClassName="text-[11px] text-slate-400 truncate"
-                                            />
-                                          )}
+                                          <FederationBadge
+                                            code={blackFed}
+                                            showCode
+                                            showName={isTvMode}
+                                            size="xs"
+                                            codeClassName="font-mono text-[11px] text-slate-300"
+                                            nameClassName="text-[11px] text-slate-400 truncate"
+                                          />
                                         </div>
                                       )}
                                     </div>
