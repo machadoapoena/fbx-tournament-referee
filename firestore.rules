@@ -189,6 +189,135 @@ service cloud.firestore {
         );
     }
 
+    // Board collection alert helpers (single users/{uid} lookup)
+    function isTargetedByBoardAlert(alertData) {
+      return alertData.targetScope == 'ALL'
+        || (alertData.targetUids is list && request.auth.uid in alertData.targetUids);
+    }
+
+    function canUpdateBoardAlertAsAdminOrChief() {
+      return (
+        // Re-dispatch or update an alert for the same board
+        (
+          incoming().status == 'ABERTO'
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'whitePlayerName', 'blackPlayerName', 'targetScope', 'targetUids', 'targetNames',
+            'message', 'status', 'createdBy', 'createdByName',
+            'acknowledgedBy', 'acknowledgedByName', 'acknowledgedAt',
+            'resolvedBy', 'resolvedByName', 'resolvedAt',
+            'createdAt', 'updatedAt'
+          ])
+        )
+        ||
+        // Resolve / close an active alert
+        (
+          incoming().status == 'RESOLVIDO'
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().resolvedBy == request.auth.uid
+          && incoming().resolvedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'resolvedBy', 'resolvedByName', 'resolvedAt', 'updatedAt'
+          ])
+        )
+      );
+    }
+
+    function canUpdateBoardAlertAsArbiter(u) {
+      return incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().targetScope == existing().targetScope
+        && incoming().targetUids == existing().targetUids
+        && incoming().message == existing().message
+        && (
+          // Acknowledge ("Estou indo / Atender")
+          (
+            isTargetedByBoardAlert(existing())
+            && existing().status == 'ABERTO'
+            && incoming().status == 'ATENDENDO'
+            && incoming().acknowledgedBy == request.auth.uid
+            && incoming().acknowledgedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'acknowledgedBy', 'acknowledgedByName', 'acknowledgedAt', 'updatedAt'
+            ])
+          )
+          ||
+          // Auto-resolve when submitting a result on the board
+          (
+            (
+              isTargetedByBoardAlert(existing())
+              || hasGlobalBoardAccessData(u)
+              || ('acknowledgedBy' in existing() && existing().acknowledgedBy == request.auth.uid)
+            )
+            && existing().status in ['ABERTO', 'ATENDENDO']
+            && incoming().status == 'RESOLVIDO'
+            && incoming().resolvedBy == request.auth.uid
+            && incoming().resolvedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'resolvedBy', 'resolvedByName', 'resolvedAt', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    function canUpdateBoardAlertForUser(u) {
+      return u.active == true
+        && (
+          (isAdminOrChiefData(u) && canUpdateBoardAlertAsAdminOrChief())
+          || canUpdateBoardAlertAsArbiter(u)
+        );
+    }
+
+    function canUpdateBoardAlert() {
+      return (isBootstrappedAdmin() && canUpdateBoardAlertAsAdminOrChief())
+        || (
+          isVerified()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && canUpdateBoardAlertForUser(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+        );
+    }
+
+    function isValidBoardAlert(data, tournamentId) {
+      return data.keys().hasAll([
+          'id', 'tournamentId', 'roundNumber', 'boardNumber', 'matchId',
+          'whitePlayerName', 'blackPlayerName', 'targetScope', 'targetUids', 'targetNames',
+          'message', 'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tournamentId', 'roundNumber', 'boardNumber', 'matchId',
+          'whitePlayerName', 'blackPlayerName', 'targetScope', 'targetUids', 'targetNames',
+          'message', 'status', 'createdBy', 'createdByName',
+          'acknowledgedBy', 'acknowledgedByName', 'acknowledgedAt',
+          'resolvedBy', 'resolvedByName', 'resolvedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.tournamentId == tournamentId
+        && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 50
+        && data.boardNumber is int && data.boardNumber >= 1 && data.boardNumber <= 2500
+        && isValidId(data.matchId)
+        && data.whitePlayerName is string && data.whitePlayerName.size() >= 1 && data.whitePlayerName.size() <= 160
+        && data.blackPlayerName is string && data.blackPlayerName.size() >= 1 && data.blackPlayerName.size() <= 160
+        && data.targetScope in ['ALL', 'SPECIFIC']
+        && data.targetUids is list && data.targetUids.size() <= 10 && (data.targetUids.size() == 0 || data.targetUids[0] is string)
+        && data.targetNames is list && data.targetNames.size() <= 10 && (data.targetNames.size() == 0 || data.targetNames[0] is string)
+        && ((data.targetScope == 'ALL' && data.targetUids.size() == 0) || (data.targetScope == 'SPECIFIC' && data.targetUids.size() >= 1))
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 240
+        && data.status in ['ABERTO', 'ATENDENDO', 'RESOLVIDO']
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && (!('acknowledgedBy' in data) || (data.acknowledgedBy is string && data.acknowledgedBy.size() <= 128))
+        && (!('acknowledgedByName' in data) || (data.acknowledgedByName is string && data.acknowledgedByName.size() <= 120))
+        && (!('acknowledgedAt' in data) || data.acknowledgedAt is timestamp)
+        && (!('resolvedBy' in data) || (data.resolvedBy is string && data.resolvedBy.size() <= 128))
+        && (!('resolvedByName' in data) || (data.resolvedByName is string && data.resolvedByName.size() <= 120))
+        && (!('resolvedAt' in data) || data.resolvedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Validation Blueprints
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
@@ -588,6 +717,47 @@ service cloud.firestore {
         allow delete: if isAdminOrChief()
           && isValidId(tournamentId)
           && isValidId(historyId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+      }
+
+      // Subcollection: board_alerts (Real-time result collection dispatches from Chief Arbiter / Admin)
+      match /board_alerts/{alertId} {
+        allow get: if isActiveUser()
+          && isValidId(tournamentId)
+          && isValidId(alertId);
+
+        allow list: if isActiveUser()
+          && isValidId(tournamentId);
+
+        allow create: if isVerified()
+          && isValidId(tournamentId)
+          && isValidId(alertId)
+          && isValidBoardAlert(incoming(), tournamentId)
+          && incoming().id == alertId
+          && incoming().createdBy == request.auth.uid
+          && incoming().status == 'ABERTO'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId)/matches/$(incoming().matchId))
+          && isAdminOrChief();
+
+        allow update: if isVerified()
+          && isValidId(tournamentId)
+          && isValidId(alertId)
+          && isValidBoardAlert(incoming(), tournamentId)
+          && incoming().id == existing().id
+          && incoming().tournamentId == existing().tournamentId
+          && incoming().roundNumber == existing().roundNumber
+          && incoming().boardNumber == existing().boardNumber
+          && incoming().matchId == existing().matchId
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && canUpdateBoardAlert();
+
+        allow delete: if isAdminOrChief()
+          && isValidId(tournamentId)
+          && isValidId(alertId)
           && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
       }
     }

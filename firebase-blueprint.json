@@ -190,6 +190,53 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["tournamentId", "sourceType", "status", "playersImported", "roundsDetected", "message", "createdBy", "createdAt"]
+    },
+    "BoardAlert": {
+      "title": "BoardAlert",
+      "description": "Real-time board result collection alert sent by the Chief Arbiter or Admin to all or specific arbiters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tournamentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roundNumber": { "type": "integer" },
+        "boardNumber": { "type": "integer" },
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "whitePlayerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "blackPlayerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "targetScope": { "type": "string", "enum": ["ALL", "SPECIFIC"] },
+        "targetUids": { "type": "array", "items": { "type": "string" } },
+        "targetNames": { "type": "array", "items": { "type": "string" } },
+        "message": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "status": { "type": "string", "enum": ["ABERTO", "ATENDENDO", "RESOLVIDO"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "acknowledgedBy": { "type": "string", "maxLength": 128 },
+        "acknowledgedByName": { "type": "string", "maxLength": 120 },
+        "acknowledgedAt": { "type": "string", "format": "date-time" },
+        "resolvedBy": { "type": "string", "maxLength": 128 },
+        "resolvedByName": { "type": "string", "maxLength": 120 },
+        "resolvedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "tournamentId",
+        "roundNumber",
+        "boardNumber",
+        "matchId",
+        "whitePlayerName",
+        "blackPlayerName",
+        "targetScope",
+        "targetUids",
+        "targetNames",
+        "message",
+        "status",
+        "createdBy",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -220,6 +267,10 @@
     "/tournaments/{tournamentId}/result_history/{historyId}": {
       "schema": { "$ref": "#/entities/ResultHistory" },
       "description": "Immutable result audit history for a tournament."
+    },
+    "/tournaments/{tournamentId}/board_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/BoardAlert" },
+      "description": "Real-time board result collection notifications dispatched to arbiters."
     },
     "/sync_logs/{logId}": {
       "schema": { "$ref": "#/entities/SyncLog" },

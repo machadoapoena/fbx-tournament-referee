@@ -6,6 +6,7 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { collection, limit, onSnapshot, or, query, where } from 'firebase/firestore';
 import { AppShell, type ActiveTab, type NavBadge } from './components/AppShell';
+import { BoardAlertsBanner } from './components/BoardAlertsBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAUpdatePrompt } from './components/PWAUpdatePrompt';
@@ -21,7 +22,7 @@ import {
   getInitialShowroomConfig,
   type ShowroomUrlConfig,
 } from './lib/showroomUrl';
-import type { MatchRecord } from './types/chessArbiter';
+import type { BoardAlertRecord, MatchRecord } from './types/chessArbiter';
 
 const ArbiterBoardsView = lazyWithRetry(() =>
   import('./components/ArbiterBoardsView').then((m) => ({ default: m.ArbiterBoardsView })),
@@ -68,6 +69,13 @@ function ChessArbiterContent() {
   const [activeTournamentId, setActiveTournamentId] = useState('');
   const [waitingBadgeCount, setWaitingBadgeCount] = useState(0);
   const [rejectedBadgeCount, setRejectedBadgeCount] = useState(0);
+  const [activeBoardAlerts, setActiveBoardAlerts] = useState<BoardAlertRecord[]>([]);
+  const [boardFocusRequest, setBoardFocusRequest] = useState<{
+    tournamentId: string;
+    roundNumber: number;
+    matchId: string;
+    token: number;
+  } | null>(null);
   const [directShowroomConfig, setDirectShowroomConfig] = useState<ShowroomUrlConfig>(() =>
     getInitialShowroomConfig(),
   );
@@ -207,6 +215,11 @@ function ChessArbiterContent() {
     return badges;
   }, [canVerify, waitingBadgeCount, rejectedBadgeCount]);
 
+  const activeTournamentName = useMemo(
+    () => tournaments.find((t) => t.id === activeTournamentId)?.name,
+    [tournaments, activeTournamentId],
+  );
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
@@ -232,8 +245,25 @@ function ChessArbiterContent() {
     );
   }
 
+  const handleFocusBoardFromAlert = (alert: BoardAlertRecord) => {
+    setActiveTournamentId(alert.tournamentId);
+    setActiveTab('my-boards');
+    setBoardFocusRequest({
+      tournamentId: alert.tournamentId,
+      roundNumber: alert.roundNumber,
+      matchId: alert.matchId,
+      token: Date.now(),
+    });
+  };
+
   return (
     <AppShell activeTab={resolvedTab} onSelectTab={setActiveTab} navBadges={navBadges}>
+      <BoardAlertsBanner
+        tournamentId={activeTournamentId}
+        tournamentName={activeTournamentName}
+        onFocusBoard={handleFocusBoardFromAlert}
+        onAlertsChange={setActiveBoardAlerts}
+      />
       <Suspense fallback={<ViewFallback />}>
         {resolvedTab === 'chief-panel' && (
           <ChiefArbiterPanelView
@@ -247,6 +277,8 @@ function ChessArbiterContent() {
             activeTournamentId={activeTournamentId}
             onSelectTournamentId={setActiveTournamentId}
             onRejectedCountChange={setRejectedBadgeCount}
+            activeBoardAlerts={activeBoardAlerts}
+            focusBoardRequest={boardFocusRequest}
           />
         )}
         {resolvedTab === 'round-sync' && <RoundSyncAndBoardsView />}

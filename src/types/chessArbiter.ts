@@ -286,6 +286,34 @@ export interface ResultHistoryRecord {
   createdAt?: unknown;
 }
 
+export type BoardAlertStatus = 'ABERTO' | 'ATENDENDO' | 'RESOLVIDO';
+export type BoardAlertTargetScope = 'ALL' | 'SPECIFIC';
+
+export interface BoardAlertRecord {
+  id: string;
+  tournamentId: string;
+  roundNumber: number;
+  boardNumber: number;
+  matchId: string;
+  whitePlayerName: string;
+  blackPlayerName: string;
+  targetScope: BoardAlertTargetScope;
+  targetUids: string[];
+  targetNames: string[];
+  message: string;
+  status: BoardAlertStatus;
+  createdBy: string;
+  createdByName: string;
+  acknowledgedBy?: string;
+  acknowledgedByName?: string;
+  acknowledgedAt?: unknown;
+  resolvedBy?: string;
+  resolvedByName?: string;
+  resolvedAt?: unknown;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export const ROLE_LABELS: Record<UserRole, string> = {
   ADMINISTRADOR: 'Administrador',
   ARBITRO_PRINCIPAL: 'Árbitro Principal',

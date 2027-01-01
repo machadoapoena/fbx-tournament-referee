@@ -13,6 +13,7 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  BellRing,
   CheckCircle2,
   CircleDashed,
   Clock,
@@ -40,10 +41,12 @@ import {
   isNonPlayableMatch,
   type PlayerOutcome,
 } from '../lib/matchOutcomes';
+import { resolveBoardAlert } from '../lib/boardAlerts';
 import {
   MATCH_STATUS_LABELS,
   PRIMARY_RESULT_OPTIONS,
   SPECIAL_RESULT_OPTIONS,
+  type BoardAlertRecord,
   type MatchRecord,
   type MatchStatus,
 } from '../types/chessArbiter';
@@ -104,12 +107,21 @@ interface ArbiterBoardsViewProps {
   activeTournamentId?: string;
   onSelectTournamentId?: (id: string) => void;
   onRejectedCountChange?: (count: number) => void;
+  activeBoardAlerts?: BoardAlertRecord[];
+  focusBoardRequest?: {
+    tournamentId: string;
+    roundNumber: number;
+    matchId: string;
+    token: number;
+  } | null;
 }
 
 export function ArbiterBoardsView({
   activeTournamentId,
   onSelectTournamentId,
   onRejectedCountChange,
+  activeBoardAlerts = [],
+  focusBoardRequest = null,
 }: ArbiterBoardsViewProps = {}) {
   const { user, profile, authReady } = useAuth();
   const isAuxiliary = profile?.role === 'ARBITRO_AUXILIAR';
@@ -139,6 +151,39 @@ export function ArbiterBoardsView({
   const [boardScope, setBoardScope] = useState<'ALL' | 'ASSIGNED'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDENTE' | 'ENVIADO' | 'REJEITADO'>('ALL');
   const [playerSearch, setPlayerSearch] = useState('');
+  const [highlightedMatchId, setHighlightedMatchId] = useState<string | null>(null);
+  const pendingScrollMatchIdRef = useRef<string | null>(null);
+
+  const activeAlertsByMatchId = useMemo(() => {
+    const map = new Map<string, BoardAlertRecord>();
+    for (const alert of activeBoardAlerts) {
+      if (alert.status !== 'RESOLVIDO') {
+        map.set(alert.matchId, alert);
+      }
+    }
+    return map;
+  }, [activeBoardAlerts]);
+
+  useEffect(() => {
+    if (!focusBoardRequest) return;
+    if (focusBoardRequest.tournamentId && focusBoardRequest.tournamentId !== selectedTournamentId) {
+      setSelectedTournamentId(focusBoardRequest.tournamentId);
+    }
+    if (focusBoardRequest.roundNumber >= 1) {
+      setSelectedRound(focusBoardRequest.roundNumber);
+    }
+    setStatusFilter('ALL');
+    setPlayerSearch('');
+    if (hasGlobalBoardAccess) {
+      setBoardScope('ALL');
+    }
+    pendingScrollMatchIdRef.current = focusBoardRequest.matchId;
+    setHighlightedMatchId(focusBoardRequest.matchId);
+    const timer = window.setTimeout(() => {
+      setHighlightedMatchId((curr) => (curr === focusBoardRequest.matchId ? null : curr));
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [focusBoardRequest, hasGlobalBoardAccess]);
 
   // Pending tap confirmation state: { matchId, result }
   const [pendingConfirm, setPendingConfirm] = useState<{
@@ -537,6 +582,10 @@ export function ArbiterBoardsView({
 
       await batch.commit();
 
+      if (activeAlertsByMatchId.has(match.id)) {
+        void resolveBoardAlert(selectedTournamentId, match.id, user.uid, actorName).catch(() => {});
+      }
+
       setPendingConfirm(null);
       if (options?.fromQuickTap) {
         setUndoSecondsLeft(5);
@@ -753,6 +802,16 @@ export function ArbiterBoardsView({
       setSavingIncidentId(null);
     }
   };
+
+  useEffect(() => {
+    const targetId = pendingScrollMatchIdRef.current;
+    if (!targetId || loading) return;
+    const cardEl = document.querySelector<HTMLElement>(`[data-board-match-id="${targetId}"]`);
+    if (cardEl) {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      pendingScrollMatchIdRef.current = null;
+    }
+  }, [loading, allRoundMatches, assignedMatches, selectedRound, statusFilter, boardScope, highlightedMatchId]);
 
   return (
     <div className="space-y-5 max-w-3xl mx-auto">
@@ -1103,18 +1162,48 @@ export function ArbiterBoardsView({
             const newlyChanged = newlyChangedMap[match.id];
             const assignedList = getMatchAssignedArbiters(match);
             const assignedLabel = formatMatchArbitersLabel(match);
+            const boardAlert = activeAlertsByMatchId.get(match.id);
+            const isHighlighted = highlightedMatchId === match.id;
 
             return (
               <div
                 key={match.id}
-                className={`bg-white dark:bg-slate-900 border rounded-xl p-3.5 space-y-2.5 ${
-                  newlyChanged === 'REJEITADO'
-                    ? 'border-red-400 dark:border-red-700 ring-1 ring-red-400/50'
-                    : newlyChanged === 'APROVADO'
-                      ? 'border-emerald-400 dark:border-emerald-700 ring-1 ring-emerald-400/50'
-                      : 'border-slate-200 dark:border-slate-800'
+                data-board-match-id={match.id}
+                className={`bg-white dark:bg-slate-900 border rounded-xl p-3.5 space-y-2.5 transition-shadow ${
+                  isHighlighted
+                    ? 'border-amber-500 dark:border-amber-400 ring-2 ring-amber-400/80 shadow-md'
+                    : boardAlert
+                      ? 'border-amber-400 dark:border-amber-700 ring-1 ring-amber-400/40'
+                      : newlyChanged === 'REJEITADO'
+                        ? 'border-red-400 dark:border-red-700 ring-1 ring-red-400/50'
+                        : newlyChanged === 'APROVADO'
+                          ? 'border-emerald-400 dark:border-emerald-700 ring-1 ring-emerald-400/50'
+                          : 'border-slate-200 dark:border-slate-800'
                 } ${nonPlayable ? 'opacity-75' : ''}`}
               >
+                {boardAlert && (
+                  <div
+                    className={`px-3 py-2 rounded-lg border text-xs flex items-start gap-2 ${
+                      boardAlert.status === 'ATENDENDO'
+                        ? 'bg-sky-50/90 dark:bg-sky-950/40 border-sky-200 dark:border-sky-900 text-sky-900 dark:text-sky-200'
+                        : 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-950 dark:text-amber-100'
+                    }`}
+                  >
+                    <BellRing className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <span className="font-semibold">Chamado da Mesa Principal: </span>
+                      <span>{boardAlert.message}</span>
+                      {boardAlert.status === 'ATENDENDO' && boardAlert.acknowledgedByName && (
+                        <span className="block text-[11px] opacity-85 mt-0.5">
+                          {boardAlert.acknowledgedBy === user?.uid
+                            ? 'Você assumiu esta coleta.'
+                            : `${boardAlert.acknowledgedByName} está atendendo esta mesa.`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* Card Header: Mesa + Status Icon */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 flex-wrap">

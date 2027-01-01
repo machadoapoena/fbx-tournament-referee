@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import {
   collection,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -13,6 +14,8 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  Bell,
+  BellRing,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -53,10 +56,16 @@ import {
 import { exportMatchSlipsPdf, exportPairingsWallSheetPdf } from '../lib/printPdf';
 import { lazyWithRetry } from '../lib/pwaRecovery';
 import {
+  formatAlertRelativeTime,
+  resolveBoardAlert,
+} from '../lib/boardAlerts';
+import {
   MATCH_STATUS_LABELS,
   PRIMARY_RESULT_OPTIONS,
   ROUND_STATUS_LABELS,
   SPECIAL_RESULT_OPTIONS,
+  type ArbiterRecord,
+  type BoardAlertRecord,
   type ImportedPairing,
   type ImportedPairingsResponse,
   type MatchRecord,
@@ -65,6 +74,7 @@ import {
 } from '../types/chessArbiter';
 import { ChessPawnIcon } from './ChessEmblem';
 import { FederationBadge } from './FederationBadge';
+import { NotifyArbiterModal } from './NotifyArbiterModal';
 import { PlayerOutcomeTag } from './PlayerOutcomeTag';
 
 const ChessResultsCompareModal = lazy(() =>
@@ -224,6 +234,13 @@ export function ChiefArbiterPanelView({
   const [editApproveImmediately, setEditApproveImmediately] = useState(true);
   const [editReason, setEditReason] = useState('');
   const [editIncidentNote, setEditIncidentNote] = useState('');
+
+  // Board collection notifications state
+  const [activeAlerts, setActiveAlerts] = useState<BoardAlertRecord[]>([]);
+  const [notifyTarget, setNotifyTarget] = useState<MatchRecord | null>(null);
+  const [arbitersList, setArbitersList] = useState<ArbiterRecord[]>([]);
+  const [arbitersLoaded, setArbitersLoaded] = useState(false);
+  const [arbitersLoading, setArbitersLoading] = useState(false);
 
   const [busyAction, setBusyAction] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -560,6 +577,66 @@ export function ChiefArbiterPanelView({
       unsubMatches();
     };
   }, [authReady, user, canVerify, selectedTournamentId, selectedRound]);
+
+  // Real-time listener for active board collection alerts
+  useEffect(() => {
+    if (!authReady || !user || !canVerify || !selectedTournamentId) {
+      setActiveAlerts([]);
+      return;
+    }
+
+    const alertsQuery = query(
+      collection(db, 'tournaments', selectedTournamentId, 'board_alerts'),
+      where('status', 'in', ['ABERTO', 'ATENDENDO']),
+      limit(50),
+    );
+
+    const unsubscribe = onSnapshot(
+      alertsQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          ...(d.data() as Omit<BoardAlertRecord, 'id'>),
+          id: d.id,
+        }));
+        setActiveAlerts(list);
+      },
+      () => {
+        setActiveAlerts([]);
+      },
+    );
+
+    return unsubscribe;
+  }, [authReady, user, canVerify, selectedTournamentId]);
+
+  const activeAlertsByMatchId = useMemo(() => {
+    const map = new Map<string, BoardAlertRecord>();
+    for (const alert of activeAlerts) {
+      map.set(alert.matchId, alert);
+    }
+    return map;
+  }, [activeAlerts]);
+
+  const openNotifyModal = (match: MatchRecord) => {
+    setNotifyTarget(match);
+    if (!arbitersLoaded && !arbitersLoading) {
+      setArbitersLoading(true);
+      void getDocs(query(collection(db, 'arbiters'), limit(200)))
+        .then((snap) => {
+          const list = snap.docs.map((d) => ({
+            ...(d.data() as Omit<ArbiterRecord, 'id'>),
+            id: d.id,
+          }));
+          setArbitersList(list);
+          setArbitersLoaded(true);
+        })
+        .catch(() => {
+          // Modal still allows notifying ALL arbiters even if directory fails to load
+        })
+        .finally(() => {
+          setArbitersLoading(false);
+        });
+    }
+  };
 
   const roundOptions = useMemo(() => {
     if (!selectedTournament) return [];
@@ -1046,6 +1123,14 @@ export function ChiefArbiterPanelView({
       });
 
       await batch.commit();
+      if (activeAlertsByMatchId.has(editTarget.id)) {
+        void resolveBoardAlert(
+          selectedTournamentId,
+          editTarget.id,
+          user.uid,
+          profile.displayName || user.email || 'Árbitro Principal',
+        ).catch(() => {});
+      }
       setEditTarget(null);
     } catch (err) {
       setFeedback({
@@ -2325,6 +2410,7 @@ export function ChiefArbiterPanelView({
                 const isNewArrival = newArrivalIds.includes(m.id);
                 const isDivergent = hasChessResultsDivergence(m);
                 const hasIncident = Boolean(m.incidentNote?.trim());
+                const boardAlert = activeAlertsByMatchId.get(m.id);
 
                 return (
                   <button
@@ -2338,13 +2424,23 @@ export function ChiefArbiterPanelView({
                       isDivergent
                         ? ` · Divergência (Enviado: ${m.submittedResult} | Chess-Results: ${m.chessResultsResult})`
                         : ''
-                    }${hasIncident ? ` · Ocorrência: ${m.incidentNote}` : ''}`}
+                    }${hasIncident ? ` · Ocorrência: ${m.incidentNote}` : ''}${
+                      boardAlert
+                        ? boardAlert.status === 'ATENDENDO'
+                          ? ` · ${boardAlert.acknowledgedByName || 'Árbitro'} atendendo chamado`
+                          : ` · Chamado de coleta ativo`
+                        : ''
+                    }`}
                     className={`relative aspect-square min-h-[88px] rounded-xl border-2 p-2.5 flex flex-col justify-between text-left transition-all hover:-translate-y-0.5 cursor-pointer ${tileStyle} ${
                       isDivergent
                         ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900'
                         : isNewArrival
                           ? 'ring-2 ring-amber-500 ring-offset-1 dark:ring-offset-slate-900'
-                          : ''
+                          : boardAlert
+                            ? boardAlert.status === 'ATENDENDO'
+                              ? 'ring-2 ring-sky-500/80 ring-offset-1 dark:ring-offset-slate-900'
+                              : 'ring-2 ring-amber-400/80 ring-offset-1 dark:ring-offset-slate-900'
+                            : ''
                     }`}
                   >
                     <div className="w-full flex items-center justify-between gap-1">
@@ -2366,6 +2462,20 @@ export function ChiefArbiterPanelView({
                           <FileText
                             aria-label="Mesa com ocorrência"
                             className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0"
+                          />
+                        )}
+                        {boardAlert && (
+                          <BellRing
+                            aria-label={
+                              boardAlert.status === 'ATENDENDO'
+                                ? 'Árbitro atendendo chamado'
+                                : 'Chamado de coleta enviado'
+                            }
+                            className={`w-3 h-3 shrink-0 ${
+                              boardAlert.status === 'ATENDENDO'
+                                ? 'text-sky-600 dark:text-sky-400'
+                                : 'text-amber-600 dark:text-amber-400'
+                            }`}
                           />
                         )}
                       </span>
@@ -2418,6 +2528,8 @@ export function ChiefArbiterPanelView({
 
                 const isNewArrival = newArrivalIds.includes(m.id);
                 const isDivergent = hasChessResultsDivergence(m);
+                const boardAlert = activeAlertsByMatchId.get(m.id);
+                const canNotifyCollection = !nonPlayable && !m.submittedResult;
 
                 return (
                   <div
@@ -2461,6 +2573,20 @@ export function ChiefArbiterPanelView({
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800">
                             <FileText className="w-2.5 h-2.5" />
                             Ocorrência
+                          </span>
+                        )}
+                        {boardAlert && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide border ${
+                              boardAlert.status === 'ATENDENDO'
+                                ? 'bg-sky-100 text-sky-900 border-sky-300 dark:bg-sky-950/60 dark:text-sky-200 dark:border-sky-800'
+                                : 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800'
+                            }`}
+                          >
+                            <BellRing className="w-2.5 h-2.5" />
+                            {boardAlert.status === 'ATENDENDO'
+                              ? `Atendendo: ${(boardAlert.acknowledgedByName || 'Árbitro').split(' ')[0]}`
+                              : 'Chamado'}
                           </span>
                         )}
                         {nonPlayable && (
@@ -2539,6 +2665,32 @@ export function ChiefArbiterPanelView({
                       </span>
 
                       <div className="inline-flex items-center gap-1 shrink-0">
+                        {canNotifyCollection && (
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => openNotifyModal(m)}
+                            title={
+                              boardAlert
+                                ? 'Ver ou reenviar chamado de coleta'
+                                : 'Notificar árbitro para coletar resultado'
+                            }
+                            aria-label="Notificar árbitro para coletar resultado"
+                            className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg cursor-pointer transition-colors ${
+                              boardAlert
+                                ? boardAlert.status === 'ATENDENDO'
+                                  ? 'text-sky-700 dark:text-sky-300 bg-sky-100 dark:bg-sky-950/50 hover:bg-sky-200/80'
+                                  : 'text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/50 hover:bg-amber-200/80'
+                                : 'text-amber-700 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50'
+                            }`}
+                          >
+                            {boardAlert ? (
+                              <BellRing className="w-4 h-4" />
+                            ) : (
+                              <Bell className="w-4 h-4" />
+                            )}
+                          </button>
+                        )}
                         {canApprove && (
                           <button
                             type="button"
@@ -2618,6 +2770,8 @@ export function ChiefArbiterPanelView({
                       : getPlayerOutcomes(m.submittedResult);
                     const isNewArrival = newArrivalIds.includes(m.id);
                     const isDivergent = hasChessResultsDivergence(m);
+                    const boardAlert = activeAlertsByMatchId.get(m.id);
+                    const canNotifyCollection = !nonPlayable && !m.submittedResult;
                     return (
                       <tr
                         key={m.id}
@@ -2663,6 +2817,29 @@ export function ChiefArbiterPanelView({
                               >
                                 <FileText className="w-2.5 h-2.5" />
                                 Ocorrência
+                              </span>
+                            )}
+                            {boardAlert && (
+                              <span
+                                title={
+                                  boardAlert.status === 'ATENDENDO'
+                                    ? `${boardAlert.acknowledgedByName || 'Árbitro'} está atendendo · ${boardAlert.message}`
+                                    : `Chamado enviado para ${
+                                        boardAlert.targetScope === 'ALL'
+                                          ? 'todos os árbitros'
+                                          : boardAlert.targetNames.join(', ')
+                                      } · ${boardAlert.message}`
+                                }
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-sans font-bold uppercase tracking-wide border ${
+                                  boardAlert.status === 'ATENDENDO'
+                                    ? 'bg-sky-100 text-sky-900 border-sky-300 dark:bg-sky-950/60 dark:text-sky-200 dark:border-sky-800'
+                                    : 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800'
+                                }`}
+                              >
+                                <BellRing className="w-2.5 h-2.5" />
+                                {boardAlert.status === 'ATENDENDO'
+                                  ? (boardAlert.acknowledgedByName || 'Atendendo').split(' ')[0]
+                                  : 'Chamado'}
                               </span>
                             )}
                           </div>
@@ -2731,6 +2908,32 @@ export function ChiefArbiterPanelView({
                         </td>
                         <td className="py-3 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
+                            {canNotifyCollection && (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => openNotifyModal(m)}
+                                title={
+                                  boardAlert
+                                    ? 'Ver ou reenviar chamado de coleta'
+                                    : 'Notificar árbitro para coletar resultado'
+                                }
+                                aria-label="Notificar árbitro para coletar resultado"
+                                className={`p-2 rounded-lg cursor-pointer transition-colors ${
+                                  boardAlert
+                                    ? boardAlert.status === 'ATENDENDO'
+                                      ? 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-950/70'
+                                      : 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-950/70'
+                                    : 'text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+                                }`}
+                              >
+                                {boardAlert ? (
+                                  <BellRing className="w-4 h-4" />
+                                ) : (
+                                  <Bell className="w-4 h-4" />
+                                )}
+                              </button>
+                            )}
                             {canApprove && (
                               <button
                                 type="button"
@@ -2782,6 +2985,8 @@ export function ChiefArbiterPanelView({
         const nonPlayable = isNonPlayableMatch(detailTarget);
         const canApprove =
           !nonPlayable && Boolean(detailTarget.submittedResult) && detailTarget.status !== 'APROVADO';
+        const canNotifyCollection = !nonPlayable && !detailTarget.submittedResult;
+        const detailAlert = activeAlertsByMatchId.get(detailTarget.id);
         const outcomes = nonPlayable
           ? { white: null, black: null }
           : getPlayerOutcomes(detailTarget.submittedResult);
@@ -2930,6 +3135,31 @@ export function ChiefArbiterPanelView({
                 </div>
               )}
 
+              {detailAlert && (
+                <div
+                  className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${
+                    detailAlert.status === 'ATENDENDO'
+                      ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-900 text-sky-900 dark:text-sky-200'
+                      : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200'
+                  }`}
+                >
+                  <BellRing className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="min-w-0 space-y-0.5">
+                    <strong className="block">
+                      {detailAlert.status === 'ATENDENDO'
+                        ? `${detailAlert.acknowledgedByName || 'Árbitro'} está atendendo esta mesa`
+                        : `Chamado de coleta enviado (${formatAlertRelativeTime(detailAlert.createdAt)})`}
+                    </strong>
+                    <span className="block opacity-90">
+                      {detailAlert.message} · Destino:{' '}
+                      {detailAlert.targetScope === 'ALL'
+                        ? 'Todos os árbitros'
+                        : detailAlert.targetNames.join(', ') || 'Árbitro específico'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Actions */}
               <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <button
@@ -2939,6 +3169,29 @@ export function ChiefArbiterPanelView({
                 >
                   Fechar
                 </button>
+
+                {canNotifyCollection && (
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => {
+                      openNotifyModal(detailTarget);
+                      setDetailMatchId(null);
+                    }}
+                    className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                      detailAlert
+                        ? 'text-amber-800 dark:text-amber-200 bg-amber-100 dark:bg-amber-950/60 border-amber-300 dark:border-amber-800 hover:bg-amber-200/80'
+                        : 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 hover:bg-amber-100 dark:hover:bg-amber-950/60'
+                    }`}
+                  >
+                    {detailAlert ? (
+                      <BellRing className="w-3.5 h-3.5" />
+                    ) : (
+                      <Bell className="w-3.5 h-3.5" />
+                    )}
+                    {detailAlert ? 'Gerenciar aviso' : 'Notificar coleta'}
+                  </button>
+                )}
 
                 {!nonPlayable && detailTarget.submittedResult && detailTarget.status !== 'REJEITADO' && (
                   <button
@@ -3237,6 +3490,19 @@ export function ChiefArbiterPanelView({
             suspendEscape={Boolean(editTarget)}
           />
         </Suspense>
+      )}
+      {notifyTarget && selectedTournamentId && (
+        <NotifyArbiterModal
+          open={Boolean(notifyTarget)}
+          tournamentId={selectedTournamentId}
+          match={notifyTarget}
+          existingAlert={activeAlertsByMatchId.get(notifyTarget.id) || null}
+          arbiters={arbitersList}
+          arbitersLoading={arbitersLoading}
+          onClose={() => setNotifyTarget(null)}
+          onSent={(summary) => setFeedback({ type: 'success', text: summary })}
+          onResolved={(summary) => setFeedback({ type: 'success', text: summary })}
+        />
       )}
       {safeBatchModalOpen && (
         <div
