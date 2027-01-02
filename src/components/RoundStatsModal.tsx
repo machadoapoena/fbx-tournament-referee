@@ -5,8 +5,6 @@ import {
   Check,
   Clock,
   Copy,
-  FileWarning,
-  GitCompareArrows,
   X,
 } from 'lucide-react';
 import {
@@ -168,17 +166,12 @@ export function RoundStatsModal({
     let firstTs: number | null = null;
     let lastTs: number | null = null;
     let durationMs: number | null = null;
-    let paceLabel = '—';
 
     if (timestamps.length > 0) {
       timestamps.sort((a, b) => a - b);
       firstTs = timestamps[0];
       lastTs = timestamps[timestamps.length - 1];
       durationMs = Math.max(0, lastTs - firstTs);
-      if (timestamps.length >= 2 && durationMs >= 120000) {
-        const perTenMin = (timestamps.length / (durationMs / 60000)) * 10;
-        paceLabel = `${perTenMin.toFixed(1).replace('.', ',')} mesas / 10min`;
-      }
     }
 
     const completionPct =
@@ -207,7 +200,6 @@ export function RoundStatsModal({
       firstTs,
       lastTs,
       durationMs,
-      paceLabel,
     };
   }, [matches, scope]);
 
@@ -318,55 +310,36 @@ export function RoundStatsModal({
         {/* Scrollable Content */}
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
           {/* Top Overview KPI Grid */}
-          <div className="grid grid-cols-3 gap-2">
-            <div className="p-2.5 sm:p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900/60">
-              <p className="text-[11px] text-emerald-800 dark:text-emerald-300 font-medium truncate">
-                Aprovadas
+          <div className="grid grid-cols-2 gap-2">
+            <div className="px-2.5 sm:px-3 py-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900/60 flex items-center justify-between gap-1.5">
+              <p className="text-[11px] sm:text-xs text-emerald-800 dark:text-emerald-300 font-medium truncate min-w-0">
+                Aprovadas{' '}
+                <span className="font-mono text-emerald-700/90 dark:text-emerald-400 tabular-nums">
+                  ({stats.completionPct}%)
+                </span>
               </p>
-              <p className="font-mono text-base sm:text-lg font-bold tabular-nums text-emerald-950 dark:text-emerald-100 mt-0.5 leading-tight">
+              <p className="font-mono text-sm sm:text-base font-bold tabular-nums text-emerald-950 dark:text-emerald-100 leading-none shrink-0">
                 {stats.approvedCount}/{stats.totalPlayable}
               </p>
-              <p className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
-                {stats.completionPct}% concluído
-              </p>
             </div>
 
-            <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">
-                Em aberto
-              </p>
-              <p className="font-mono text-base sm:text-lg font-bold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5 leading-tight">
-                {stats.openCount}
-              </p>
-              <p className="text-[11px] text-amber-600 dark:text-amber-400 truncate mt-0.5">
-                {stats.waitingCount > 0 ? `${stats.waitingCount} p/ conferir` : 'Fila zerada'}
-              </p>
-            </div>
-
-            <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">
-                Alertas
-              </p>
-              <div className="mt-1 space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 truncate">
-                    <FileWarning className="w-3 h-3 text-amber-500 shrink-0" />
-                    Ocorr.
+            <div className="px-2.5 sm:px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex flex-col justify-center">
+              <div className="flex items-center justify-between gap-1.5">
+                <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 font-medium truncate min-w-0">
+                  Em aberto{' '}
+                  <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                    ({formatPct(stats.openCount, stats.totalPlayable)})
                   </span>
-                  <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                    {stats.incidentCount}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 truncate">
-                    <GitCompareArrows className="w-3 h-3 text-red-500 shrink-0" />
-                    Diverg.
-                  </span>
-                  <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                    {stats.divergentCount}
-                  </span>
-                </div>
+                </p>
+                <p className="font-mono text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-slate-100 leading-none shrink-0">
+                  {stats.openCount}
+                </p>
               </div>
+              {stats.waitingCount > 0 && (
+                <p className="text-[10px] text-amber-600 dark:text-amber-400 truncate mt-1">
+                  {stats.waitingCount} p/ conferir
+                </p>
+              )}
             </div>
           </div>
 
@@ -454,74 +427,72 @@ export function RoundStatsModal({
 
               {/* 2x2 Outcome Cards */}
               <div className="grid grid-cols-2 gap-2">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-sky-500 shrink-0" />
-                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                        Brancas (1 - 0)
+                <div className="px-2.5 sm:px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-sky-500 shrink-0" />
+                    <span className="text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                      Brancas{' '}
+                      <span className="font-mono font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                        ({formatPct(stats.whiteWins, stats.classifiedTotal)})
                       </span>
-                    </div>
-                    <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                      {formatPct(stats.whiteWins, stats.classifiedTotal)}
-                    </p>
+                    </span>
                   </div>
-                  <span className="font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                  <span className="font-mono text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-slate-100 leading-none shrink-0">
                     {stats.whiteWins}
                   </span>
                 </div>
 
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" />
-                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                        Empates (½ - ½)
+                <div className="px-2.5 sm:px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" />
+                    <span className="text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                      Empates{' '}
+                      <span className="font-mono font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                        ({formatPct(stats.draws, stats.classifiedTotal)})
                       </span>
-                    </div>
-                    <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                      {formatPct(stats.draws, stats.classifiedTotal)}
-                    </p>
+                    </span>
                   </div>
-                  <span className="font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                  <span className="font-mono text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-slate-100 leading-none shrink-0">
                     {stats.draws}
                   </span>
                 </div>
 
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 shrink-0" />
-                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                        Pretas (0 - 1)
+                <div className="px-2.5 sm:px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 shrink-0" />
+                    <span className="text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                      Pretas{' '}
+                      <span className="font-mono font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                        ({formatPct(stats.blackWins, stats.classifiedTotal)})
                       </span>
-                    </div>
-                    <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                      {formatPct(stats.blackWins, stats.classifiedTotal)}
-                    </p>
+                    </span>
                   </div>
-                  <span className="font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                  <span className="font-mono text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-slate-100 leading-none shrink-0">
                     {stats.blackWins}
                   </span>
                 </div>
 
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                <div className="px-2.5 sm:px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex flex-col justify-center">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0" />
-                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                        WOs
+                      <span className="text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                        WOs{' '}
+                        <span className="font-mono font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                          ({formatPct(stats.woTotal, stats.classifiedTotal)})
+                        </span>
                       </span>
                     </div>
-                    <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5 truncate">
-                      {stats.woTotal > 0
-                        ? `${formatPct(stats.woTotal, stats.classifiedTotal)} · B:${stats.woWhite} P:${stats.woBlack}${stats.doubleWo > 0 ? ` 2×:${stats.doubleWo}` : ''}`
-                        : '0%'}
-                    </p>
+                    <span className="font-mono text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-slate-100 leading-none shrink-0">
+                      {stats.woTotal}
+                    </span>
                   </div>
-                  <span className="font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                    {stats.woTotal}
-                  </span>
+                  {stats.woTotal > 0 && (
+                    <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums truncate mt-1 pl-4">
+                      B:{stats.woWhite} · P:{stats.woBlack}
+                      {stats.doubleWo > 0 ? ` · 2×:${stats.doubleWo}` : ''}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -544,7 +515,7 @@ export function RoundStatsModal({
               <span>Ritmo da rodada</span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-3 gap-2.5">
               <div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">1º resultado</p>
                 <p className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
@@ -561,12 +532,6 @@ export function RoundStatsModal({
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">Janela</p>
                 <p className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
                   {formatDuration(stats.durationMs)}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">Velocidade</p>
-                <p className="font-mono text-xs sm:text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5 truncate">
-                  {stats.paceLabel}
                 </p>
               </div>
             </div>
